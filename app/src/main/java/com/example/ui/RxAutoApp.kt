@@ -1,0 +1,377 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.core.AppLanguage
+import com.example.core.RxStrings
+import com.example.core.ThemeMode
+import com.example.core.UiState
+import com.example.core.signOutUser
+import com.example.data.RxAutoRepository
+import com.example.ui.components.RxBrandLogo
+import com.example.ui.screens.AdminWorkshopScreen
+import com.example.ui.screens.CartCheckoutSheet
+import com.example.ui.screens.GarageScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ServiceScreen
+import com.example.ui.screens.StoreScreen
+import com.example.viewmodel.RxAutoViewModel
+import com.google.firebase.firestore.FirebaseFirestore
+
+private enum class RxTab(
+    val route: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME("home", Icons.Filled.Home, Icons.Outlined.Home),
+    STORE("store", Icons.Filled.Storefront, Icons.Outlined.Storefront),
+    GARAGE("garage", Icons.Filled.DirectionsCar, Icons.Outlined.DirectionsCar),
+    SERVICE("service", Icons.Filled.Build, Icons.Outlined.Build),
+    PROFILE("profile", Icons.Filled.Person, Icons.Outlined.Person)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RxAutoApp(
+    currentUserId: String,
+    language: AppLanguage,
+    themeMode: ThemeMode,
+    strings: RxStrings,
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onThemeSelected: (ThemeMode) -> Unit
+) {
+    val vm: RxAutoViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
+                val dbId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                RxAutoViewModel(
+                    repository = RxAutoRepository(db),
+                    currentUserId = currentUserId,
+                    initialLanguageCode = language.code
+                )
+            }
+        }
+    )
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val isAdmin by vm.isAdmin.collectAsStateWithLifecycle()
+    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val bannerMessage by vm.bannerMessage.collectAsStateWithLifecycle()
+    val cart by vm.cart.collectAsStateWithLifecycle()
+    val favorites by vm.favoriteProductIds.collectAsStateWithLifecycle()
+    val compareIds by vm.compareProductIds.collectAsStateWithLifecycle()
+
+    val profileState by vm.userProfile.collectAsStateWithLifecycle()
+    val vehiclesState by vm.vehicles.collectAsStateWithLifecycle()
+    val bonusState by vm.bonusLedger.collectAsStateWithLifecycle()
+    val productsState by vm.products.collectAsStateWithLifecycle()
+    val branchesState by vm.branches.collectAsStateWithLifecycle()
+    val couponsState by vm.coupons.collectAsStateWithLifecycle()
+    val ordersState by vm.orders.collectAsStateWithLifecycle()
+    val bookingsState by vm.bookings.collectAsStateWithLifecycle()
+    val requestsState by vm.serviceRequests.collectAsStateWithLifecycle()
+    val historyState by vm.serviceHistory.collectAsStateWithLifecycle()
+    val ticketsState by vm.tickets.collectAsStateWithLifecycle()
+
+    var currentTab by remember { mutableStateOf(RxTab.HOME) }
+    var showCartSheet by remember { mutableStateOf(false) }
+    var showAdminScreen by remember { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(bannerMessage) {
+        val msg = bannerMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            vm.clearBanner()
+        }
+    }
+
+    val activeBranch = (branchesState as? UiState.Success)?.data?.firstOrNull { it.activeBranch }
+        ?: (branchesState as? UiState.Success)?.data?.firstOrNull()
+    val coupons = (couponsState as? UiState.Success)?.data.orEmpty()
+    val cartCount = cart.sumOf { it.quantity }
+
+    if (showAdminScreen && isAdmin) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
+            Box(Modifier.padding(innerPadding).fillMaxSize()) {
+                AdminWorkshopScreen(
+                    language = language,
+                    strings = strings,
+                    productsState = productsState,
+                    ordersState = ordersState,
+                    bookingsState = bookingsState,
+                    requestsState = requestsState,
+                    ticketsState = ticketsState,
+                    isBusy = isBusy,
+                    onBack = { showAdminScreen = false },
+                    onInitCatalog = { vm.adminInitCatalog("OK") },
+                    onUpdateOrderStatus = { id, st -> vm.adminUpdateOrderStatus(id, st) },
+                    onUpdateRequestStatus = { id, st, note -> vm.adminUpdateRequestStatus(id, st, note) },
+                    onCompleteBooking = { b, st, km, oil, v, q, f, n, rec, done ->
+                        vm.workshopCompleteBooking(b, st, km, oil, v, q, f, n, rec, done)
+                    },
+                    onReplyTicket = { id, rep, st -> vm.adminReplyTicket(id, rep, st) },
+                    onUpdateStock = { id, qty -> vm.adminUpdateStock(id, qty) },
+                    onCreateCoupon = { c, p, m, done -> vm.adminCreateCoupon(c, p, m, done) }
+                )
+            }
+        }
+        return
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 700.dp
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { RxBrandLogo() },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    actions = {
+                        IconButton(
+                            onClick = { showCartSheet = true },
+                            modifier = Modifier.testTag("open_cart_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (cartCount > 0) {
+                                        Badge { Text("$cartCount") }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Filled.ShoppingCart, contentDescription = strings.cartTitle)
+                            }
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        RxTab.entries.forEach { tab ->
+                            val label = when (tab) {
+                                RxTab.HOME -> strings.navHome
+                                RxTab.STORE -> strings.navStore
+                                RxTab.GARAGE -> strings.navGarage
+                                RxTab.SERVICE -> strings.navService
+                                RxTab.PROFILE -> strings.navProfile
+                            }
+                            NavigationBarItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentTab == tab) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_${tab.route}")
+                            )
+                        }
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail {
+                        RxTab.entries.forEach { tab ->
+                            val label = when (tab) {
+                                RxTab.HOME -> strings.navHome
+                                RxTab.STORE -> strings.navStore
+                                RxTab.GARAGE -> strings.navGarage
+                                RxTab.SERVICE -> strings.navService
+                                RxTab.PROFILE -> strings.navProfile
+                            }
+                            NavigationRailItem(
+                                selected = currentTab == tab,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentTab == tab) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    when (currentTab) {
+                        RxTab.HOME -> HomeScreen(
+                            language = language,
+                            strings = strings,
+                            vehiclesState = vehiclesState,
+                            productsState = productsState,
+                            branchesState = branchesState,
+                            bookingsState = bookingsState,
+                            favorites = favorites,
+                            onNavigateStore = { currentTab = RxTab.STORE },
+                            onNavigateGarage = { currentTab = RxTab.GARAGE },
+                            onNavigateService = { currentTab = RxTab.SERVICE },
+                            onNavigateSupport = { currentTab = RxTab.PROFILE },
+                            onAddToCart = { prod -> vm.addToCart(prod, strings.addedToCart) },
+                            onToggleFavorite = vm::toggleFavorite
+                        )
+                        RxTab.STORE -> StoreScreen(
+                            language = language,
+                            strings = strings,
+                            productsState = productsState,
+                            vehiclesState = vehiclesState,
+                            favorites = favorites,
+                            compareIds = compareIds,
+                            onToggleFavorite = vm::toggleFavorite,
+                            onToggleCompare = vm::toggleCompare,
+                            onClearCompare = vm::clearCompare,
+                            onAddToCart = { prod -> vm.addToCart(prod, strings.addedToCart) }
+                        )
+                        RxTab.GARAGE -> GarageScreen(
+                            language = language,
+                            strings = strings,
+                            vehiclesState = vehiclesState,
+                            productsState = productsState,
+                            historyState = historyState,
+                            isBusy = isBusy,
+                            onSaveVehicle = vm::saveVehicle,
+                            onSetPrimary = vm::setPrimaryVehicle,
+                            onDeleteVehicle = vm::deleteVehicle,
+                            onAddToCart = { prod -> vm.addToCart(prod, strings.addedToCart) }
+                        )
+                        RxTab.SERVICE -> ServiceScreen(
+                            language = language,
+                            strings = strings,
+                            vehiclesState = vehiclesState,
+                            branchesState = branchesState,
+                            bookingsState = bookingsState,
+                            requestsState = requestsState,
+                            isBusy = isBusy,
+                            onCreateBooking = { v, b, o, d, t, done ->
+                                vm.createBooking(v, b, o, d, t, strings.bookingSuccess, done)
+                            },
+                            onCancelBooking = vm::cancelBooking,
+                            onCreateRequest = { vId, vLbl, ph, srv, desc, pd, pt, done ->
+                                vm.createServiceRequest(vId, vLbl, ph, srv, desc, pd, pt, strings.requestSuccess, done)
+                            },
+                            onNavigateGarage = { currentTab = RxTab.GARAGE }
+                        )
+                        RxTab.PROFILE -> ProfileScreen(
+                            language = language,
+                            themeMode = themeMode,
+                            strings = strings,
+                            isAdmin = isAdmin,
+                            profileState = profileState,
+                            bonusState = bonusState,
+                            ordersState = ordersState,
+                            ticketsState = ticketsState,
+                            branch = activeBranch,
+                            onLanguageSelected = onLanguageSelected,
+                            onThemeSelected = onThemeSelected,
+                            onUpdateProfile = { n, p, l, en ->
+                                vm.updateProfile(n, p, l, en, strings.save)
+                            },
+                            onCancelOrder = vm::cancelOrder,
+                            onCreateTicket = vm::createTicket,
+                            onOpenAdminWorkshop = { showAdminScreen = true },
+                            onSignOut = {
+                                signOutUser(credentialManager, scope)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCartSheet) {
+        CartCheckoutSheet(
+            strings = strings,
+            cart = cart,
+            branch = activeBranch,
+            coupons = coupons,
+            isBusy = isBusy,
+            onDismiss = { showCartSheet = false },
+            onUpdateQty = vm::updateCartQty,
+            onPlaceOrder = { branch, method, win, coupon, note ->
+                vm.placeOrder(
+                    branch = branch,
+                    paymentMethod = method,
+                    pickupWindow = win,
+                    coupon = coupon,
+                    note = note,
+                    successPrefix = strings.orderPlacedSuccess,
+                    onDone = {
+                        showCartSheet = false
+                        currentTab = RxTab.PROFILE
+                    }
+                )
+            }
+        )
+    }
+}

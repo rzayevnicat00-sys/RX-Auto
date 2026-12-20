@@ -1,0 +1,281 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "RX Auto customer profile with server-controlled loyalty and role fields.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["CUSTOMER", "TECHNICIAN", "SERVICE_MANAGER", "ADMIN"] },
+        "membershipTier": { "type": "string", "enum": ["STANDARD", "SILVER", "GOLD", "PLATINUM"] },
+        "bonusBalance": { "type": "number" },
+        "preferredLanguage": { "type": "string", "enum": ["AZ", "EN", "RU"] },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "fullName", "email", "role", "membershipTier", "bonusBalance", "preferredLanguage", "notificationsEnabled", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Customer saved vehicle inside My Garage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "make": { "type": "string" },
+        "model": { "type": "string" },
+        "year": { "type": "number" },
+        "engineType": { "type": "string" },
+        "fuelType": { "type": "string", "enum": ["PETROL", "DIESEL", "HYBRID", "ELECTRIC", "LPG"] },
+        "engineCapacityLiters": { "type": "number" },
+        "vin": { "type": "string" },
+        "plateNumber": { "type": "string" },
+        "requiredViscosity": { "type": "string" },
+        "requiredApproval": { "type": "string" },
+        "lastMileageKm": { "type": "number" },
+        "primaryVehicle": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["MANUAL_UNVERIFIED", "OWNER_SPECIFIED", "VERIFIED_PROVIDER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "make", "model", "year", "engineType", "fuelType", "engineCapacityLiters", "lastMileageKm", "primaryVehicle", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "BonusTransaction": {
+      "title": "BonusTransaction",
+      "description": "Immutable RX Auto Bonus loyalty ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "referenceCode": { "type": "string" },
+        "txType": { "type": "string", "enum": ["EARN_PURCHASE", "EARN_SERVICE", "REDEEM", "ADJUSTMENT", "EXPIRED"] },
+        "pointsDelta": { "type": "number" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "referenceCode", "txType", "pointsDelta", "description", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "RX Auto automotive lubricant, fluid, or filter SKU.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "brand": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "category": { "type": "string", "enum": ["ENGINE_OIL", "TRANSMISSION_OIL", "ATF", "GEAR_OIL", "COOLANT", "BRAKE_FLUID", "POWER_STEERING", "OIL_FILTER", "AIR_FILTER", "CABIN_FILTER", "FUEL_FILTER", "CONSUMABLES"] },
+        "viscosity": { "type": "string" },
+        "packageSize": { "type": "string" },
+        "priceAzn": { "type": "number" },
+        "discountAzn": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "oemApprovals": { "type": "string" },
+        "aceaSpec": { "type": "string" },
+        "apiSpec": { "type": "string" },
+        "recommendedLiters": { "type": "number" },
+        "imageKey": { "type": "string" },
+        "description": { "type": "string" },
+        "warrantyInfo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "brand", "sku", "category", "packageSize", "priceAzn", "discountAzn", "stockQty", "imageKey", "description", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Physical RX Auto branch for pickup and workshop services.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "city": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "whatsapp": { "type": "string" },
+        "workingHours": { "type": "string" },
+        "pickupInstructions": { "type": "string" },
+        "serviceBayCount": { "type": "number" },
+        "activeBranch": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "city", "address", "phone", "workingHours", "pickupInstructions", "serviceBayCount", "activeBranch", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Branch-pickup-only customer order.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "itemsSummary": { "type": "string" },
+        "itemCount": { "type": "number" },
+        "subtotalAzn": { "type": "number" },
+        "discountAzn": { "type": "number" },
+        "bonusRedeemed": { "type": "number" },
+        "totalAzn": { "type": "number" },
+        "couponCode": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH_BRANCH", "CARD_POS_BRANCH", "ONLINE_UNCONFIGURED"] },
+        "paymentStatus": { "type": "string", "enum": ["PENDING_AT_BRANCH", "SETUP_REQUIRED", "PAID_VERIFIED", "REFUNDED"] },
+        "pickupWindow": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "PREPARING", "READY_FOR_PICKUP", "COLLECTED", "CANCELLED", "REFUND_REQUESTED", "REFUNDED"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "orderNumber", "branchId", "branchName", "itemsSummary", "itemCount", "subtotalAzn", "discountAzn", "bonusRedeemed", "totalAzn", "paymentMethod", "paymentStatus", "pickupWindow", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceBooking": {
+      "title": "ServiceBooking",
+      "description": "Scheduled automotive service appointment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleLabel": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "serviceCategory": { "type": "string" },
+        "durationMinutes": { "type": "number" },
+        "priceAzn": { "type": "number" },
+        "appointmentDate": { "type": "string" },
+        "appointmentTime": { "type": "string" },
+        "status": { "type": "string", "enum": ["BOOKED", "CONFIRMED", "IN_SERVICE", "WAITING_PARTS", "COMPLETED", "CANCELLED"] },
+        "mileageKm": { "type": "number" },
+        "replacedOil": { "type": "string" },
+        "oilViscosity": { "type": "string" },
+        "oilQuantityLiters": { "type": "number" },
+        "replacedFilters": { "type": "string" },
+        "technicianNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "vehicleId", "vehicleLabel", "branchId", "branchName", "serviceName", "serviceCategory", "durationMinutes", "priceAzn", "appointmentDate", "appointmentTime", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceRequest": {
+      "title": "ServiceRequest",
+      "description": "Flexible service request awaiting staff review.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleLabel": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "description": { "type": "string" },
+        "preferredDate": { "type": "string" },
+        "preferredTime": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "APPROVED", "ALTERNATIVE_TIME", "CONFIRMED", "IN_SERVICE", "COMPLETED", "REJECTED", "CANCELLED"] },
+        "staffNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "vehicleLabel", "contactPhone", "serviceType", "description", "preferredDate", "preferredTime", "status", "createdAt", "updatedAt"]
+    },
+    "ServiceHistoryRecord": {
+      "title": "ServiceHistoryRecord",
+      "description": "Immutable finalized digital service receipt for a vehicle.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleLabel": { "type": "string" },
+        "bookingId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "serviceDate": { "type": "string" },
+        "mileageKm": { "type": "number" },
+        "oilBrand": { "type": "string" },
+        "oilViscosity": { "type": "string" },
+        "oilQuantityLiters": { "type": "number" },
+        "filtersReplaced": { "type": "string" },
+        "additionalServices": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "totalCostAzn": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "vehicleId", "vehicleLabel", "bookingId", "receiptNumber", "serviceDate", "mileageKm", "totalCostAzn", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support inquiry or order/service ticket.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "subject": { "type": "string" },
+        "referenceCode": { "type": "string" },
+        "message": { "type": "string" },
+        "staffReply": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promotional discount coupon.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "discountPercent": { "type": "number" },
+        "minOrderAzn": { "type": "number" },
+        "activeCoupon": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "discountPercent", "minOrderAzn", "activeCoupon", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user customer profile and preferences."
+    },
+    "/users/{userId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Customer saved vehicles for smart oil matching and bookings."
+    },
+    "/users/{userId}/bonusLedger/{txId}": {
+      "schema": { "$ref": "#/entities/BonusTransaction" },
+      "description": "Admin-issued RX Auto Bonus ledger records."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Store catalog of automotive oils, fluids, and filters."
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "RX Auto branch locations (branch pickup only)."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Branch pickup orders with strict owner/admin isolation."
+    },
+    "/serviceBookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/ServiceBooking" },
+      "description": "Workshop service appointments."
+    },
+    "/serviceRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ServiceRequest" },
+      "description": "Flexible service requests reviewed by staff."
+    },
+    "/serviceHistory/{recordId}": {
+      "schema": { "$ref": "#/entities/ServiceHistoryRecord" },
+      "description": "Immutable digital service history receipts."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer support inquiries and staff responses."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Promotional discount coupons managed by admins."
+    }
+  }
+}

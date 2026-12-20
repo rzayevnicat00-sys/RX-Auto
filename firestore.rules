@@ -1,0 +1,544 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'rzayevnicat00@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // 3. Entity validators
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        isOptionalString(data, 'phone', 40) &&
+        data.role in ['CUSTOMER', 'TECHNICIAN', 'SERVICE_MANAGER', 'ADMIN'] &&
+        data.membershipTier in ['STANDARD', 'SILVER', 'GOLD', 'PLATINUM'] &&
+        data.bonusBalance is number && data.bonusBalance >= 0 && data.bonusBalance <= 10000000 &&
+        data.preferredLanguage in ['AZ', 'EN', 'RU'] &&
+        data.notificationsEnabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVehicle(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.make is string && data.make.size() >= 1 && data.make.size() <= 60 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        data.year is number && data.year >= 1950 && data.year <= 2035 &&
+        data.engineType is string && data.engineType.size() >= 1 && data.engineType.size() <= 60 &&
+        data.fuelType in ['PETROL', 'DIESEL', 'HYBRID', 'ELECTRIC', 'LPG'] &&
+        data.engineCapacityLiters is number && data.engineCapacityLiters >= 0 && data.engineCapacityLiters <= 16 &&
+        isOptionalString(data, 'vin', 30) &&
+        isOptionalString(data, 'plateNumber', 24) &&
+        isOptionalString(data, 'requiredViscosity', 24) &&
+        isOptionalString(data, 'requiredApproval', 120) &&
+        data.lastMileageKm is number && data.lastMileageKm >= 0 && data.lastMileageKm <= 5000000 &&
+        data.primaryVehicle is bool &&
+        data.verificationStatus in ['MANUAL_UNVERIFIED', 'OWNER_SPECIFIED', 'VERIFIED_PROVIDER'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBonusTransaction(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.referenceCode is string && data.referenceCode.size() >= 1 && data.referenceCode.size() <= 64 &&
+        data.txType in ['EARN_PURCHASE', 'EARN_SERVICE', 'REDEEM', 'ADJUSTMENT', 'EXPIRED'] &&
+        data.pointsDelta is number && data.pointsDelta >= -100000 && data.pointsDelta <= 100000 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidProduct(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 80 &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 64 &&
+        isOptionalString(data, 'barcode', 64) &&
+        data.category in [
+          'ENGINE_OIL', 'TRANSMISSION_OIL', 'ATF', 'GEAR_OIL', 'COOLANT',
+          'BRAKE_FLUID', 'POWER_STEERING', 'OIL_FILTER', 'AIR_FILTER',
+          'CABIN_FILTER', 'FUEL_FILTER', 'CONSUMABLES'
+        ] &&
+        isOptionalString(data, 'viscosity', 24) &&
+        data.packageSize is string && data.packageSize.size() >= 1 && data.packageSize.size() <= 40 &&
+        data.priceAzn is number && data.priceAzn >= 0 && data.priceAzn <= 50000 &&
+        data.discountAzn is number && data.discountAzn >= 0 && data.discountAzn <= data.priceAzn &&
+        data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000 &&
+        isOptionalString(data, 'oemApprovals', 240) &&
+        isOptionalString(data, 'aceaSpec', 60) &&
+        isOptionalString(data, 'apiSpec', 60) &&
+        isOptionalNumber(data, 'recommendedLiters', 0, 50) &&
+        data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1200 &&
+        isOptionalString(data, 'warrantyInfo', 240) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBranch(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.address is string && data.address.size() >= 4 && data.address.size() <= 240 &&
+        data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 40 &&
+        isOptionalString(data, 'whatsapp', 40) &&
+        data.workingHours is string && data.workingHours.size() >= 3 && data.workingHours.size() <= 120 &&
+        data.pickupInstructions is string && data.pickupInstructions.size() >= 3 && data.pickupInstructions.size() <= 400 &&
+        data.serviceBayCount is number && data.serviceBayCount >= 1 && data.serviceBayCount <= 50 &&
+        data.activeBranch is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 40 &&
+        data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 128 &&
+        data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 120 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 1000 &&
+        data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 500 &&
+        data.subtotalAzn is number && data.subtotalAzn >= 0 && data.subtotalAzn <= 500000 &&
+        data.discountAzn is number && data.discountAzn >= 0 && data.discountAzn <= 500000 &&
+        data.bonusRedeemed is number && data.bonusRedeemed >= 0 && data.bonusRedeemed <= 500000 &&
+        data.totalAzn is number && data.totalAzn >= 0 && data.totalAzn <= 500000 &&
+        isOptionalString(data, 'couponCode', 40) &&
+        data.paymentMethod in ['CASH_BRANCH', 'CARD_POS_BRANCH', 'ONLINE_UNCONFIGURED'] &&
+        data.paymentStatus in ['PENDING_AT_BRANCH', 'SETUP_REQUIRED', 'PAID_VERIFIED', 'REFUNDED'] &&
+        data.pickupWindow is string && data.pickupWindow.size() >= 2 && data.pickupWindow.size() <= 80 &&
+        data.status in [
+          'PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP',
+          'COLLECTED', 'CANCELLED', 'REFUND_REQUESTED', 'REFUNDED'
+        ] &&
+        isOptionalString(data, 'note', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServiceBooking(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
+        data.vehicleLabel is string && data.vehicleLabel.size() >= 2 && data.vehicleLabel.size() <= 140 &&
+        data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 128 &&
+        data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 120 &&
+        data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 120 &&
+        data.serviceCategory is string && data.serviceCategory.size() >= 2 && data.serviceCategory.size() <= 60 &&
+        data.durationMinutes is number && data.durationMinutes >= 10 && data.durationMinutes <= 600 &&
+        data.priceAzn is number && data.priceAzn >= 0 && data.priceAzn <= 20000 &&
+        data.appointmentDate is string && data.appointmentDate.size() >= 8 && data.appointmentDate.size() <= 24 &&
+        data.appointmentTime is string && data.appointmentTime.size() >= 4 && data.appointmentTime.size() <= 16 &&
+        data.status in ['BOOKED', 'CONFIRMED', 'IN_SERVICE', 'WAITING_PARTS', 'COMPLETED', 'CANCELLED'] &&
+        isOptionalNumber(data, 'mileageKm', 0, 5000000) &&
+        isOptionalString(data, 'replacedOil', 140) &&
+        isOptionalString(data, 'oilViscosity', 24) &&
+        isOptionalNumber(data, 'oilQuantityLiters', 0, 50) &&
+        isOptionalString(data, 'replacedFilters', 240) &&
+        isOptionalString(data, 'technicianNotes', 800) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServiceRequest(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        isOptionalString(data, 'vehicleId', 128) &&
+        data.vehicleLabel is string && data.vehicleLabel.size() >= 2 && data.vehicleLabel.size() <= 140 &&
+        data.contactPhone is string && data.contactPhone.size() >= 5 && data.contactPhone.size() <= 40 &&
+        data.serviceType is string && data.serviceType.size() >= 2 && data.serviceType.size() <= 120 &&
+        data.description is string && data.description.size() >= 4 && data.description.size() <= 1000 &&
+        data.preferredDate is string && data.preferredDate.size() >= 4 && data.preferredDate.size() <= 32 &&
+        data.preferredTime is string && data.preferredTime.size() >= 2 && data.preferredTime.size() <= 32 &&
+        data.status in [
+          'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'ALTERNATIVE_TIME',
+          'CONFIRMED', 'IN_SERVICE', 'COMPLETED', 'REJECTED', 'CANCELLED'
+        ] &&
+        isOptionalString(data, 'staffNote', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidServiceHistory(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
+        data.vehicleLabel is string && data.vehicleLabel.size() >= 2 && data.vehicleLabel.size() <= 140 &&
+        data.bookingId is string && data.bookingId.size() >= 1 && data.bookingId.size() <= 128 &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 48 &&
+        data.serviceDate is string && data.serviceDate.size() >= 8 && data.serviceDate.size() <= 32 &&
+        data.mileageKm is number && data.mileageKm >= 0 && data.mileageKm <= 5000000 &&
+        isOptionalString(data, 'oilBrand', 120) &&
+        isOptionalString(data, 'oilViscosity', 24) &&
+        isOptionalNumber(data, 'oilQuantityLiters', 0, 50) &&
+        isOptionalString(data, 'filtersReplaced', 240) &&
+        isOptionalString(data, 'additionalServices', 400) &&
+        isOptionalString(data, 'technicianName', 120) &&
+        data.totalCostAzn is number && data.totalCostAzn >= 0 && data.totalCostAzn <= 50000 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSupportTicket(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 180 &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140 &&
+        isOptionalString(data, 'referenceCode', 64) &&
+        data.message is string && data.message.size() >= 4 && data.message.size() <= 1200 &&
+        isOptionalString(data, 'staffReply', 1200) &&
+        data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCoupon(data) {
+      return data.code is string && data.code.size() >= 3 && data.code.size() <= 32 &&
+        data.discountPercent is number && data.discountPercent > 0 && data.discountPercent <= 90 &&
+        data.minOrderAzn is number && data.minOrderAzn >= 0 && data.minOrderAzn <= 10000 &&
+        data.activeCoupon is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // 4. Collection rules
+
+    // Admins allowlist (read own or admin; client write strictly forbidden)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // Users & private subcollections
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().role == 'CUSTOMER' &&
+        incoming().membershipTier == 'STANDARD' &&
+        incoming().bonusBalance == 0 &&
+        incoming().keys().hasAll([
+          'userId', 'fullName', 'email', 'role', 'membershipTier',
+          'bonusBalance', 'preferredLanguage', 'notificationsEnabled',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'fullName', 'phone', 'email', 'role', 'membershipTier',
+          'bonusBalance', 'preferredLanguage', 'notificationsEnabled',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().membershipTier == existing().membershipTier &&
+            incoming().bonusBalance == existing().bonusBalance &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'preferredLanguage', 'notificationsEnabled', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Garage vehicles subcollection (isolated by {userId} wildcard)
+      match /vehicles/{vehicleId} {
+        allow get: if isValidId(userId) && isValidId(vehicleId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(vehicleId) && isOwner(userId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().verificationStatus in ['MANUAL_UNVERIFIED', 'OWNER_SPECIFIED'] &&
+          incoming().keys().hasAll([
+            'userId', 'make', 'model', 'year', 'engineType', 'fuelType',
+            'engineCapacityLiters', 'lastMileageKm', 'primaryVehicle',
+            'verificationStatus', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'make', 'model', 'year', 'engineType', 'fuelType',
+            'engineCapacityLiters', 'vin', 'plateNumber', 'requiredViscosity',
+            'requiredApproval', 'lastMileageKm', 'primaryVehicle',
+            'verificationStatus', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidVehicle(incoming());
+
+        allow update: if isValidId(userId) && isValidId(vehicleId) && isSignedIn() &&
+          isValidVehicle(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'make', 'model', 'year', 'engineType', 'fuelType',
+                'engineCapacityLiters', 'vin', 'plateNumber', 'requiredViscosity',
+                'requiredApproval', 'lastMileageKm', 'primaryVehicle',
+                'verificationStatus', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(vehicleId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Bonus ledger (immutable once created; only admins can issue ledger credits/debits)
+      match /bonusLedger/{txId} {
+        allow get: if isValidId(userId) && isValidId(txId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(txId) && isAdmin() &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'referenceCode', 'txType', 'pointsDelta', 'description', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'referenceCode', 'txType', 'pointsDelta', 'description', 'createdAt']) &&
+          isValidBonusTransaction(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    // Store catalog (authenticated read, admin write)
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(productId) && isAdmin() &&
+        incoming().keys().hasAll([
+          'name', 'brand', 'sku', 'category', 'packageSize', 'priceAzn',
+          'discountAzn', 'stockQty', 'imageKey', 'description', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'name', 'brand', 'sku', 'barcode', 'category', 'viscosity', 'packageSize',
+          'priceAzn', 'discountAzn', 'stockQty', 'oemApprovals', 'aceaSpec', 'apiSpec',
+          'recommendedLiters', 'imageKey', 'description', 'warrantyInfo',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidProduct(incoming());
+      allow update: if isValidId(productId) && isAdmin() &&
+        isValidProduct(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // Branches (authenticated read, admin write)
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(branchId) && isAdmin() &&
+        incoming().keys().hasAll([
+          'name', 'city', 'address', 'phone', 'workingHours',
+          'pickupInstructions', 'serviceBayCount', 'activeBranch',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'name', 'city', 'address', 'phone', 'whatsapp', 'workingHours',
+          'pickupInstructions', 'serviceBayCount', 'activeBranch',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidBranch(incoming());
+      allow update: if isValidId(branchId) && isAdmin() &&
+        isValidBranch(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(branchId) && isAdmin();
+    }
+
+    // Orders (branch pickup only; owner/admin scoped)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(orderId) && isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().paymentStatus in ['PENDING_AT_BRANCH', 'SETUP_REQUIRED'] &&
+        incoming().keys().hasAll([
+          'userId', 'orderNumber', 'branchId', 'branchName', 'itemsSummary',
+          'itemCount', 'subtotalAzn', 'discountAzn', 'bonusRedeemed', 'totalAzn',
+          'paymentMethod', 'paymentStatus', 'pickupWindow', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'orderNumber', 'branchId', 'branchName', 'itemsSummary',
+          'itemCount', 'subtotalAzn', 'discountAzn', 'bonusRedeemed', 'totalAzn',
+          'couponCode', 'paymentMethod', 'paymentStatus', 'pickupWindow', 'status',
+          'note', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOrder(incoming());
+      allow update: if isValidId(orderId) && isSignedIn() &&
+        isValidOrder(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid &&
+            existing().status == 'PENDING' &&
+            incoming().status == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid &&
+            existing().status == 'COLLECTED' &&
+            incoming().status == 'REFUND_REQUESTED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']))
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Service bookings (owner/admin scoped)
+    match /serviceBookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(bookingId) && isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'BOOKED' &&
+        incoming().keys().hasAll([
+          'userId', 'vehicleId', 'vehicleLabel', 'branchId', 'branchName',
+          'serviceName', 'serviceCategory', 'durationMinutes', 'priceAzn',
+          'appointmentDate', 'appointmentTime', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'vehicleId', 'vehicleLabel', 'branchId', 'branchName',
+          'serviceName', 'serviceCategory', 'durationMinutes', 'priceAzn',
+          'appointmentDate', 'appointmentTime', 'status', 'mileageKm',
+          'replacedOil', 'oilViscosity', 'oilQuantityLiters', 'replacedFilters',
+          'technicianNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidServiceBooking(incoming());
+      allow update: if isValidId(bookingId) && isSignedIn() &&
+        isValidServiceBooking(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid &&
+            existing().status in ['BOOKED', 'CONFIRMED'] &&
+            incoming().status == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    // Flexible service requests (owner/admin scoped)
+    match /serviceRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) && isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'SUBMITTED' &&
+        incoming().keys().hasAll([
+          'userId', 'vehicleLabel', 'contactPhone', 'serviceType', 'description',
+          'preferredDate', 'preferredTime', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'vehicleId', 'vehicleLabel', 'contactPhone', 'serviceType',
+          'description', 'preferredDate', 'preferredTime', 'status', 'staffNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidServiceRequest(incoming());
+      allow update: if isValidId(requestId) && isSignedIn() &&
+        isValidServiceRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid &&
+            existing().status in ['SUBMITTED', 'UNDER_REVIEW', 'ALTERNATIVE_TIME'] &&
+            incoming().status in ['CANCELLED', 'CONFIRMED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Digital service history receipts (strictly immutable after finalization)
+    match /serviceHistory/{recordId} {
+      allow get: if isValidId(recordId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(recordId) && isAdmin() &&
+        incoming().keys().hasAll([
+          'userId', 'vehicleId', 'vehicleLabel', 'bookingId', 'receiptNumber',
+          'serviceDate', 'mileageKm', 'totalCostAzn', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'vehicleId', 'vehicleLabel', 'bookingId', 'receiptNumber',
+          'serviceDate', 'mileageKm', 'oilBrand', 'oilViscosity',
+          'oilQuantityLiters', 'filtersReplaced', 'additionalServices',
+          'technicianName', 'totalCostAzn', 'createdAt'
+        ]) &&
+        isValidServiceHistory(incoming());
+      allow update, delete: if false;
+    }
+
+    // Support tickets (owner/admin scoped)
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(ticketId) && isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().keys().hasAll([
+          'userId', 'userEmail', 'subject', 'message', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'userEmail', 'subject', 'referenceCode', 'message',
+          'staffReply', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSupportTicket(incoming());
+      allow update: if isValidId(ticketId) && isSignedIn() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid &&
+            existing().status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+            incoming().status == 'CLOSED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    // Promotional coupons (authenticated read, admin write)
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(couponId) && isAdmin() &&
+        incoming().keys().hasAll([
+          'code', 'discountPercent', 'minOrderAzn', 'activeCoupon',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'code', 'discountPercent', 'minOrderAzn', 'activeCoupon',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidCoupon(incoming());
+      allow update: if isValidId(couponId) && isAdmin() &&
+        isValidCoupon(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(couponId) && isAdmin();
+    }
+  }
+}
