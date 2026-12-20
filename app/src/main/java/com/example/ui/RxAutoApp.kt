@@ -1,14 +1,22 @@
 package com.example.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Storefront
@@ -23,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -30,6 +39,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -44,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -58,8 +69,11 @@ import com.example.core.ThemeMode
 import com.example.core.UiState
 import com.example.core.signOutUser
 import com.example.data.RxAutoRepository
+import com.example.data.ServiceOffering
+import com.example.ui.admin.AdminPanelScreen
 import com.example.ui.components.RxBrandLogo
-import com.example.ui.screens.AdminWorkshopScreen
+import com.example.ui.components.RxEmptyState
+import com.example.ui.components.StatusPill
 import com.example.ui.screens.CartCheckoutSheet
 import com.example.ui.screens.GarageScreen
 import com.example.ui.screens.HomeScreen
@@ -124,6 +138,9 @@ fun RxAutoApp(
     val productsState by vm.products.collectAsStateWithLifecycle()
     val branchesState by vm.branches.collectAsStateWithLifecycle()
     val couponsState by vm.coupons.collectAsStateWithLifecycle()
+    val campaignsState by vm.campaigns.collectAsStateWithLifecycle()
+    val serviceOfferingsState by vm.serviceOfferings.collectAsStateWithLifecycle()
+    val notificationsState by vm.notifications.collectAsStateWithLifecycle()
     val ordersState by vm.orders.collectAsStateWithLifecycle()
     val bookingsState by vm.bookings.collectAsStateWithLifecycle()
     val requestsState by vm.serviceRequests.collectAsStateWithLifecycle()
@@ -132,6 +149,7 @@ fun RxAutoApp(
 
     var currentTab by remember { mutableStateOf(RxTab.HOME) }
     var showCartSheet by remember { mutableStateOf(false) }
+    var showNotifSheet by remember { mutableStateOf(false) }
     var showAdminScreen by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -146,33 +164,23 @@ fun RxAutoApp(
     val activeBranch = (branchesState as? UiState.Success)?.data?.firstOrNull { it.activeBranch }
         ?: (branchesState as? UiState.Success)?.data?.firstOrNull()
     val coupons = (couponsState as? UiState.Success)?.data.orEmpty()
+    val campaigns = (campaignsState as? UiState.Success)?.data.orEmpty()
+    val liveOfferings = remember(serviceOfferingsState) {
+        (serviceOfferingsState as? UiState.Success)?.data.orEmpty().map {
+            ServiceOffering(it.id, it.category, it.titleAz, it.titleEn, it.titleRu, it.durationMinutes, it.priceAzn)
+        }
+    }
+    val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val cartCount = cart.sumOf { it.quantity }
 
-    if (showAdminScreen && isAdmin) {
-        Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { innerPadding ->
-            Box(Modifier.padding(innerPadding).fillMaxSize()) {
-                AdminWorkshopScreen(
-                    language = language,
-                    strings = strings,
-                    productsState = productsState,
-                    ordersState = ordersState,
-                    bookingsState = bookingsState,
-                    requestsState = requestsState,
-                    ticketsState = ticketsState,
-                    isBusy = isBusy,
-                    onBack = { showAdminScreen = false },
-                    onInitCatalog = { vm.adminInitCatalog("OK") },
-                    onUpdateOrderStatus = { id, st -> vm.adminUpdateOrderStatus(id, st) },
-                    onUpdateRequestStatus = { id, st, note -> vm.adminUpdateRequestStatus(id, st, note) },
-                    onCompleteBooking = { b, st, km, oil, v, q, f, n, rec, done ->
-                        vm.workshopCompleteBooking(b, st, km, oil, v, q, f, n, rec, done)
-                    },
-                    onReplyTicket = { id, rep, st -> vm.adminReplyTicket(id, rep, st) },
-                    onUpdateStock = { id, qty -> vm.adminUpdateStock(id, qty) },
-                    onCreateCoupon = { c, p, m, done -> vm.adminCreateCoupon(c, p, m, done) }
-                )
-            }
-        }
+    if (showAdminScreen) {
+        AdminPanelScreen(
+            currentUserId = currentUserId,
+            language = language,
+            themeMode = themeMode,
+            onThemeSelected = onThemeSelected,
+            onExit = { showAdminScreen = false }
+        )
         return
     }
 
@@ -187,6 +195,20 @@ fun RxAutoApp(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
                     actions = {
+                        IconButton(
+                            onClick = { showNotifSheet = true },
+                            modifier = Modifier.testTag("open_notifications_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (notifications.isNotEmpty()) {
+                                        Badge { Text("${notifications.size.coerceAtMost(99)}") }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Filled.Notifications, contentDescription = strings.notifications)
+                            }
+                        }
                         IconButton(
                             onClick = { showCartSheet = true },
                             modifier = Modifier.testTag("open_cart_button")
@@ -272,6 +294,7 @@ fun RxAutoApp(
                             productsState = productsState,
                             branchesState = branchesState,
                             bookingsState = bookingsState,
+                            campaigns = campaigns,
                             favorites = favorites,
                             onNavigateStore = { currentTab = RxTab.STORE },
                             onNavigateGarage = { currentTab = RxTab.GARAGE },
@@ -311,6 +334,7 @@ fun RxAutoApp(
                             branchesState = branchesState,
                             bookingsState = bookingsState,
                             requestsState = requestsState,
+                            liveOfferings = liveOfferings,
                             isBusy = isBusy,
                             onCreateBooking = { v, b, o, d, t, done ->
                                 vm.createBooking(v, b, o, d, t, strings.bookingSuccess, done)
@@ -345,6 +369,49 @@ fun RxAutoApp(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showNotifSheet) {
+        ModalBottomSheet(onDismissRequest = { showNotifSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(strings.notifications, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                if (notifications.isEmpty()) {
+                    RxEmptyState(
+                        icon = Icons.Filled.Notifications,
+                        title = strings.notifications,
+                        description = "Yeni bildiriş yoxdur."
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().height(340.dp)
+                    ) {
+                        items(notifications, key = { it.id }) { n ->
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(n.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        StatusPill(n.category, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                    }
+                                    Text(n.body, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
             }
         }
     }

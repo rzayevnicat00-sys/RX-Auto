@@ -276,6 +276,38 @@
     "/coupons/{couponId}": {
       "schema": { "$ref": "#/entities/Coupon" },
       "description": "Promotional discount coupons managed by admins."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "SUPER_ADMIN-managed RBAC staff allowlist."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable admin action audit trail."
+    },
+    "/adminAccessLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAccessLog" },
+      "description": "Immutable admin login and unauthorized attempt log."
+    },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable inventory movement history."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomCategory" },
+      "description": "Admin-managed custom product categories."
+    },
+    "/serviceOfferings/{serviceId}": {
+      "schema": { "$ref": "#/entities/EditableServiceOffering" },
+      "description": "Admin-managed workshop service catalog and pricing."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Discount campaigns and promotional banners."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Broadcast and user-targeted notifications."
     }
   }
 }

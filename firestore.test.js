@@ -211,3 +211,65 @@ test("Admin email (verified) can manage products and issue immutable serviceHist
   await assertFails(admin.collection("serviceHistory").doc("rec_1").update({ totalCostAzn: 0 }));
   await assertFails(admin.collection("serviceHistory").doc("rec_1").delete());
 });
+
+test("5-role RBAC prevents customer privilege escalation and enforces role boundaries", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const now = new Date(Date.now() - 10000);
+    await ctx.firestore().collection("admins").doc("wh_uid").set({
+      userId: "wh_uid",
+      email: "warehouse@rxauto.az",
+      fullName: "Anbar Usta",
+      role: "WAREHOUSE",
+      activeAdmin: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const wh = testEnv.authenticatedContext("wh_uid").firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Customer cannot grant themselves admin role or read auditLogs
+  await assertFails(
+    alice.collection("admins").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      fullName: "Alice",
+      role: "SUPER_ADMIN",
+      activeAdmin: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(alice.collection("auditLogs").get());
+
+  // Customer can log own DENIED_UNAUTHORIZED attempt
+  await assertSucceeds(
+    alice.collection("adminAccessLogs").doc("acc_1").set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      role: "NONE",
+      outcome: "DENIED_UNAUTHORIZED",
+      createdAt: now,
+    })
+  );
+
+  // Warehouse can write stockMovements but cannot list orders
+  await assertSucceeds(
+    wh.collection("stockMovements").doc("mv_1").set({
+      productId: "prod_1",
+      productName: "Mobil 1 ESP 5W-30",
+      sku: "RX-M1-5W30-5L",
+      movementType: "IN",
+      deltaQty: 5,
+      previousQty: 10,
+      newQty: 15,
+      actorEmail: "warehouse@rxauto.az",
+      createdAt: now,
+    })
+  );
+  await assertFails(wh.collection("orders").get());
+  await assertFails(wh.collection("stockMovements").doc("mv_1").delete());
+});
+

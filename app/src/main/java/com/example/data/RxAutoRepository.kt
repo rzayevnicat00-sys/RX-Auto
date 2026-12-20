@@ -16,6 +16,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -49,20 +50,25 @@ class RxAutoRepository(
             throw error
         }
 
-    suspend fun checkIsAdmin(uid: String): Boolean {
+    suspend fun resolveStaffRole(uid: String): AdminRole {
         val user = auth.currentUser
         if (user != null && user.isEmailVerified && user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)) {
-            return true
+            return AdminRole.SUPER_ADMIN
         }
         return try {
             val snap = db.collection("admins").document(uid).get().await()
-            snap.exists()
+            if (!snap.exists()) return AdminRole.NONE
+            val active = snap.getBoolean("activeAdmin") ?: false
+            if (!active) return AdminRole.NONE
+            AdminRole.safeFrom(snap.getString("role"))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            false
+            AdminRole.NONE
         }
     }
+
+    suspend fun checkIsAdmin(uid: String): Boolean = resolveStaffRole(uid).isStaff
 
     suspend fun ensureUserProfile(preferredLangCode: String = "AZ"): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -299,6 +305,53 @@ class RxAutoRepository(
                 .snapshots()
                 .map { it.toObjects(Coupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .logAndRethrow(uid, OperationType.LIST, "coupons")
+        )
+    }
+
+    fun observeCampaigns(): Flow<List<Campaign>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("campaigns")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Campaign::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.activeCampaign }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "campaigns")
+        )
+    }
+
+    fun observeServiceOfferings(): Flow<List<EditableServiceOffering>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("serviceOfferings")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(EditableServiceOffering::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.activeService }
+                        .sortedBy { it.titleAz }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "serviceOfferings")
+        )
+    }
+
+    fun observeCustomerNotifications(userId: String): Flow<List<AppNotification>> = flow {
+        val uid = requireUserId()
+        val broadcastFlow = db.collection("notifications")
+            .whereEqualTo("targetScope", "ALL")
+            .snapshots()
+            .map { it.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        val directFlow = db.collection("notifications")
+            .whereEqualTo("targetUserId", userId)
+            .snapshots()
+            .map { it.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+        emitAll(
+            combine(broadcastFlow, directFlow) { all, direct ->
+                (all + direct)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }.logAndRethrow(uid, OperationType.LIST, "notifications")
         )
     }
 

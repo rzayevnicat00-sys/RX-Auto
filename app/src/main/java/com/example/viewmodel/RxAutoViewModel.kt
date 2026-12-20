@@ -3,11 +3,15 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.UiState
+import com.example.data.AdminRole
+import com.example.data.AppNotification
 import com.example.data.BonusTransaction
 import com.example.data.BookingStatus
 import com.example.data.Branch
+import com.example.data.Campaign
 import com.example.data.CartItem
 import com.example.data.Coupon
+import com.example.data.EditableServiceOffering
 import com.example.data.Order
 import com.example.data.OrderStatus
 import com.example.data.PaymentMethod
@@ -31,7 +35,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -43,6 +46,9 @@ class RxAutoViewModel(
     val currentUserId: String,
     initialLanguageCode: String
 ) : ViewModel() {
+
+    private val _staffRole = MutableStateFlow(AdminRole.NONE)
+    val staffRole: StateFlow<AdminRole> = _staffRole.asStateFlow()
 
     private val _isAdmin = MutableStateFlow(false)
     val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
@@ -66,7 +72,9 @@ class RxAutoViewModel(
     init {
         viewModelScope.launch {
             repository.ensureUserProfile(initialLanguageCode)
-            _isAdmin.value = repository.checkIsAdmin(currentUserId)
+            val resolved = repository.resolveStaffRole(currentUserId)
+            _staffRole.value = resolved
+            _isAdmin.value = resolved.isStaff
         }
     }
 
@@ -104,20 +112,29 @@ class RxAutoViewModel(
     val coupons: StateFlow<UiState<List<Coupon>>> =
         repository.observeCoupons().asUiStateFlow()
 
+    val campaigns: StateFlow<UiState<List<Campaign>>> =
+        repository.observeCampaigns().asUiStateFlow()
+
+    val serviceOfferings: StateFlow<UiState<List<EditableServiceOffering>>> =
+        repository.observeServiceOfferings().asUiStateFlow()
+
+    val notifications: StateFlow<UiState<List<AppNotification>>> =
+        repository.observeCustomerNotifications(currentUserId).asUiStateFlow()
+
     val orders: StateFlow<UiState<List<Order>>> =
-        _isAdmin.flatMapLatest { admin -> repository.observeOrders(currentUserId, admin) }.asUiStateFlow()
+        repository.observeOrders(currentUserId, isAdmin = false).asUiStateFlow()
 
     val bookings: StateFlow<UiState<List<ServiceBooking>>> =
-        _isAdmin.flatMapLatest { admin -> repository.observeBookings(currentUserId, admin) }.asUiStateFlow()
+        repository.observeBookings(currentUserId, isAdmin = false).asUiStateFlow()
 
     val serviceRequests: StateFlow<UiState<List<ServiceRequest>>> =
-        _isAdmin.flatMapLatest { admin -> repository.observeServiceRequests(currentUserId, admin) }.asUiStateFlow()
+        repository.observeServiceRequests(currentUserId, isAdmin = false).asUiStateFlow()
 
     val serviceHistory: StateFlow<UiState<List<ServiceHistoryRecord>>> =
-        _isAdmin.flatMapLatest { admin -> repository.observeServiceHistory(currentUserId, admin) }.asUiStateFlow()
+        repository.observeServiceHistory(currentUserId, isAdmin = false).asUiStateFlow()
 
     val tickets: StateFlow<UiState<List<SupportTicket>>> =
-        _isAdmin.flatMapLatest { admin -> repository.observeTickets(currentUserId, admin) }.asUiStateFlow()
+        repository.observeTickets(currentUserId, isAdmin = false).asUiStateFlow()
 
     fun clearBanner() {
         _bannerMessage.value = null

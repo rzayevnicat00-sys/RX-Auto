@@ -54,6 +54,7 @@ import com.example.core.RxStrings
 import com.example.core.UiState
 import com.example.data.BookingStatus
 import com.example.data.Branch
+import com.example.data.Campaign
 import com.example.data.OilCompatibilityEngine
 import com.example.data.Product
 import com.example.data.ServiceBooking
@@ -77,6 +78,7 @@ fun HomeScreen(
     productsState: UiState<List<Product>>,
     branchesState: UiState<List<Branch>>,
     bookingsState: UiState<List<ServiceBooking>>,
+    campaigns: List<Campaign> = emptyList(),
     favorites: Set<String>,
     onNavigateStore: () -> Unit,
     onNavigateGarage: () -> Unit,
@@ -183,6 +185,39 @@ fun HomeScreen(
                 strings = strings,
                 branchName = activeBranch?.let { "${it.name} • ${it.workingHours}" }
             )
+        }
+
+        // 2b. Active Admin Campaigns (real Firestore data only)
+        if (campaigns.isNotEmpty()) {
+            item {
+                val camp = campaigns.first()
+                Card(
+                    onClick = onNavigateStore,
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocalOffer,
+                            contentDescription = camp.title,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(camp.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(camp.bannerText.ifBlank { camp.description }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (camp.discountPercent > 0) {
+                            StatusPill("-${camp.discountPercent.toInt()}%", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
+                }
+            }
         }
 
         // 3. Primary Vehicle Card
@@ -309,7 +344,8 @@ fun HomeScreen(
             is UiState.Loading -> item { RxLoadingBox() }
             is UiState.Error -> item { RxErrorCard(productsState.message) }
             is UiState.Success -> {
-                if (productsState.data.isEmpty()) {
+                val activeProducts = productsState.data.filter { it.activeProduct }
+                if (activeProducts.isEmpty()) {
                     item {
                         RxEmptyState(
                             icon = Icons.Filled.LocalOffer,
@@ -323,7 +359,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(end = 8.dp)
                         ) {
-                            items(productsState.data.take(6), key = { it.id }) { prod ->
+                            items(activeProducts.take(6), key = { it.id }) { prod ->
                                 ProductCard(
                                     product = prod,
                                     strings = strings,

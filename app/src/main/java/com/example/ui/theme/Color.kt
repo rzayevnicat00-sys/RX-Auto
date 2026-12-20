@@ -2,12 +2,12 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Brand & Accent Tokens
-val RxRed = Color(0xFFD92B2B)
-val RxRedBright = Color(0xFFEF4444)
-val RxRedDeep = Color(0xFF991B1B)
-val RxRedContainerDark = Color(0xFF3A1417)
-val RxRedContainerLight = Color(0xFFFEE2E2)
+// Brand & Accent Tokens (matched to RX AUTO metallic amber-orange emblem)
+val RxRed = Color(0xFFF97316)
+val RxRedBright = Color(0xFFFB923C)
+val RxRedDeep = Color(0xFFC2410C)
+val RxRedContainerDark = Color(0xFF3A1E0A)
+val RxRedContainerLight = Color(0xFFFFEDD5)
 
 // Dark Graphite Palette
 val Graphite950 = Color(0xFF0C0E12)

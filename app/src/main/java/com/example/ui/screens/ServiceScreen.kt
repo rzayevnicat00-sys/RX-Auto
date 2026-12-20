@@ -79,6 +79,7 @@ fun ServiceScreen(
     branchesState: UiState<List<Branch>>,
     bookingsState: UiState<List<ServiceBooking>>,
     requestsState: UiState<List<ServiceRequest>>,
+    liveOfferings: List<ServiceOffering> = emptyList(),
     isBusy: Boolean,
     onCreateBooking: (Vehicle, Branch, ServiceOffering, String, String, () -> Unit) -> Unit,
     onCancelBooking: (String) -> Unit,
@@ -91,6 +92,7 @@ fun ServiceScreen(
         ?: Branch(id = "branch_baku_main", name = "RX Auto — Bakı Əsas Filial", serviceBayCount = 3L)
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val requests = (requestsState as? UiState.Success)?.data.orEmpty()
+    val offerings = remember(liveOfferings) { liveOfferings.ifEmpty { DefaultServiceOfferings } }
 
     Column(
         modifier = Modifier
@@ -109,6 +111,7 @@ fun ServiceScreen(
                 strings = strings,
                 vehicles = vehicles,
                 branch = branch,
+                offerings = offerings,
                 existingBookings = bookings,
                 isBusy = isBusy,
                 onCreateBooking = { v, b, o, d, t ->
@@ -142,13 +145,14 @@ private fun BookAppointmentTab(
     strings: RxStrings,
     vehicles: List<Vehicle>,
     branch: Branch,
+    offerings: List<ServiceOffering>,
     existingBookings: List<ServiceBooking>,
     isBusy: Boolean,
     onCreateBooking: (Vehicle, Branch, ServiceOffering, String, String) -> Unit,
     onNavigateGarage: () -> Unit
 ) {
     var selectedVehicleId by remember(vehicles) { mutableStateOf(vehicles.firstOrNull { it.primaryVehicle }?.id ?: vehicles.firstOrNull()?.id) }
-    var selectedOffering by remember { mutableStateOf(DefaultServiceOfferings.first()) }
+    var selectedOffering by remember(offerings) { mutableStateOf(offerings.first()) }
     val nextDays = remember {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val cal = Calendar.getInstance()
@@ -229,7 +233,7 @@ private fun BookAppointmentTab(
             }
 
             item { Text("2. ${strings.selectService}", style = MaterialTheme.typography.titleMedium) }
-            items(DefaultServiceOfferings, key = { it.id }) { srv ->
+            items(offerings, key = { it.id }) { srv ->
                 val isSelected = srv.id == selectedOffering.id
                 Surface(
                     onClick = { selectedOffering = srv },

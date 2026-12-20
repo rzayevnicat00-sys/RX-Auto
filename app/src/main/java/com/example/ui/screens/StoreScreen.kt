@@ -104,7 +104,7 @@ fun StoreScreen(
     val primaryVehicle = (vehiclesState as? UiState.Success)?.data?.firstOrNull { it.primaryVehicle }
         ?: (vehiclesState as? UiState.Success)?.data?.firstOrNull()
 
-    val allProducts = (productsState as? UiState.Success)?.data.orEmpty()
+    val allProducts = (productsState as? UiState.Success)?.data.orEmpty().filter { it.activeProduct }
     val brands = remember(allProducts) { allProducts.map { it.brand }.distinct().sorted() }
     val filtered = remember(allProducts, searchQuery, selectedCategory, selectedBrand, favoritesOnly, sortMode, favorites) {
         allProducts.filter { prod ->
