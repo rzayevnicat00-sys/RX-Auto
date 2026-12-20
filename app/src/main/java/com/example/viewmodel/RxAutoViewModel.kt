@@ -2,15 +2,19 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppPreferences
 import com.example.core.UiState
 import com.example.data.AdminRole
 import com.example.data.AppNotification
 import com.example.data.BonusTransaction
 import com.example.data.BookingStatus
+import com.example.data.SystemSettings
 import com.example.data.Branch
+import com.example.data.Brand
 import com.example.data.Campaign
 import com.example.data.CartItem
 import com.example.data.Coupon
+import com.example.data.CustomCategory
 import com.example.data.EditableServiceOffering
 import com.example.data.Order
 import com.example.data.OrderStatus
@@ -44,7 +48,8 @@ import kotlinx.coroutines.launch
 class RxAutoViewModel(
     private val repository: RxAutoRepository,
     val currentUserId: String,
-    initialLanguageCode: String
+    initialLanguageCode: String,
+    private val appPreferences: AppPreferences? = null
 ) : ViewModel() {
 
     private val _staffRole = MutableStateFlow(AdminRole.NONE)
@@ -71,7 +76,13 @@ class RxAutoViewModel(
 
     init {
         viewModelScope.launch {
-            repository.ensureUserProfile(initialLanguageCode)
+            val pending = appPreferences?.consumePendingRegistration()
+            repository.ensureUserProfile(
+                preferredLangCode = initialLanguageCode,
+                pendingName = pending?.fullName.orEmpty(),
+                pendingPhone = pending?.phone.orEmpty(),
+                pendingTermsAccepted = pending?.termsAccepted ?: false
+            )
             val resolved = repository.resolveStaffRole(currentUserId)
             _staffRole.value = resolved
             _isAdmin.value = resolved.isStaff
@@ -97,6 +108,9 @@ class RxAutoViewModel(
     val userProfile: StateFlow<UiState<UserProfile?>> =
         repository.observeUserProfile(currentUserId).asUiStateFlow()
 
+    val systemSettings: StateFlow<UiState<SystemSettings?>> =
+        repository.observeSystemSettings().asUiStateFlow()
+
     val vehicles: StateFlow<UiState<List<Vehicle>>> =
         repository.observeVehicles(currentUserId).asUiStateFlow()
 
@@ -111,6 +125,12 @@ class RxAutoViewModel(
 
     val coupons: StateFlow<UiState<List<Coupon>>> =
         repository.observeCoupons().asUiStateFlow()
+
+    val categories: StateFlow<UiState<List<CustomCategory>>> =
+        repository.observeCategories().asUiStateFlow()
+
+    val brands: StateFlow<UiState<List<Brand>>> =
+        repository.observeBrands().asUiStateFlow()
 
     val campaigns: StateFlow<UiState<List<Campaign>>> =
         repository.observeCampaigns().asUiStateFlow()

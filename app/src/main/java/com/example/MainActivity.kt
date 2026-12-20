@@ -61,6 +61,9 @@ private fun RxAutoRoot() {
                 language = language,
                 strings = strings,
                 onLanguageSelected = { lang -> scope.launch { prefs.setLanguage(lang) } },
+                onSavePendingRegistration = { fullName, phone, terms ->
+                    scope.launch { prefs.savePendingRegistration(fullName, phone, terms) }
+                },
                 onAuthSuccess = { currentUser = Firebase.auth.currentUser }
             )
         } else {

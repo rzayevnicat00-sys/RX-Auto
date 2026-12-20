@@ -1,0 +1,60 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'rzayevnicat00@gmail.com';
+    }
+
+    function canManageProducts() {
+      return isBootstrapSuperAdmin() || (
+        isSignedIn() &&
+        firestore.exists(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)) &&
+        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.activeAdmin == true &&
+        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE']
+      );
+    }
+
+    function canManageCampaigns() {
+      return isBootstrapSuperAdmin() || (
+        isSignedIn() &&
+        firestore.exists(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)) &&
+        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.activeAdmin == true &&
+        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER']
+      );
+    }
+
+    // Product images uploaded via Admin Panel (strictly images under 5MB)
+    match /products/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if canManageProducts()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Brand logos
+    match /brands/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if canManageProducts()
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Campaign banner images
+    match /campaigns/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if canManageCampaigns()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

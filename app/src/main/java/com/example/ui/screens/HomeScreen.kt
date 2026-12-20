@@ -79,6 +79,8 @@ fun HomeScreen(
     branchesState: UiState<List<Branch>>,
     bookingsState: UiState<List<ServiceBooking>>,
     campaigns: List<Campaign> = emptyList(),
+    announcementText: String = "",
+    maintenanceMode: Boolean = false,
     favorites: Set<String>,
     onNavigateStore: () -> Unit,
     onNavigateGarage: () -> Unit,
@@ -99,6 +101,33 @@ fun HomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        if (maintenanceMode || announcementText.isNotBlank()) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = StatusAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = if (maintenanceMode) {
+                                "Texniki xidmət işləri aparılır. Tezliklə bərpa olunacaq."
+                            } else {
+                                announcementText
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
         // 1. Hero Banner
         item {
             Box(

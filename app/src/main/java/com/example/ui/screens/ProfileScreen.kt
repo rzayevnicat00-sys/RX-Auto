@@ -76,6 +76,8 @@ import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusBlue
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusRose
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,11 +157,26 @@ fun ProfileScreen(
                             Text(profile?.fullName ?: "RX Auto", style = MaterialTheme.typography.titleLarge)
                             Text(profile?.email ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(4.dp))
-                            StatusPill(
-                                text = profile?.membershipTier ?: "STANDARD",
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            val isVerified = Firebase.auth.currentUser?.isEmailVerified == true
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatusPill(
+                                    text = profile?.membershipTier ?: "STANDARD",
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                StatusPill(
+                                    text = if (isVerified) "Təsdiqlənmiş" else "Yoxlanılmamış",
+                                    containerColor = if (isVerified) StatusEmerald.copy(alpha = 0.16f) else StatusAmber.copy(alpha = 0.16f),
+                                    contentColor = if (isVerified) StatusEmerald else StatusAmber
+                                )
+                            }
+                            if (profile?.termsAccepted == true) {
+                                Text(
+                                    text = "İstifadə şərtləri qəbul edilib",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         IconButton(onClick = { showEditProfile = true }) {
                             Icon(Icons.Filled.Edit, contentDescription = strings.editProfile)
@@ -323,32 +340,38 @@ fun ProfileScreen(
             )
         }
         item {
-            val phone = branch?.phone ?: "+994125550190"
-            val wa = (branch?.whatsapp ?: "+994505550190").replace(Regex("[^0-9]"), "")
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+            val phone = branch?.phone?.trim().orEmpty()
+            val wa = branch?.whatsapp?.replace(Regex("[^0-9]"), "").orEmpty()
+            if (phone.isNotBlank() || wa.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (phone.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Call, contentDescription = strings.callBranch, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(strings.callBranch)
                         }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.Call, contentDescription = strings.callBranch, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(strings.callBranch)
-                }
-                OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$wa")))
+                    }
+                    if (wa.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$wa")))
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Chat, contentDescription = strings.whatsappSupport, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(strings.whatsappSupport)
                         }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.Chat, contentDescription = strings.whatsappSupport, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text(strings.whatsappSupport)
+                    }
                 }
             }
         }

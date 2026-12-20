@@ -57,13 +57,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.RxStrings
 import com.example.core.UiState
 import com.example.data.Branch
+import com.example.data.Brand
 import com.example.data.CartItem
 import com.example.data.Coupon
+import com.example.data.CustomCategory
 import com.example.data.OilCompatibilityEngine
 import com.example.data.PaymentMethod
 import com.example.data.Product
@@ -86,6 +89,8 @@ fun StoreScreen(
     strings: RxStrings,
     productsState: UiState<List<Product>>,
     vehiclesState: UiState<List<Vehicle>>,
+    liveCategories: List<CustomCategory> = emptyList(),
+    liveBrands: List<Brand> = emptyList(),
     favorites: Set<String>,
     compareIds: List<String>,
     onToggleFavorite: (String) -> Unit,
@@ -94,7 +99,7 @@ fun StoreScreen(
     onAddToCart: (Product) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<ProductCategory?>(null) }
+    var selectedCategoryCode by remember { mutableStateOf<String?>(null) }
     var selectedBrand by remember { mutableStateOf<String?>(null) }
     var favoritesOnly by remember { mutableStateOf(false) }
     var sortMode by remember { mutableIntStateOf(0) } // 0 default, 1 low, 2 high
@@ -105,8 +110,24 @@ fun StoreScreen(
         ?: (vehiclesState as? UiState.Success)?.data?.firstOrNull()
 
     val allProducts = (productsState as? UiState.Success)?.data.orEmpty().filter { it.activeProduct }
-    val brands = remember(allProducts) { allProducts.map { it.brand }.distinct().sorted() }
-    val filtered = remember(allProducts, searchQuery, selectedCategory, selectedBrand, favoritesOnly, sortMode, favorites) {
+    val brands = remember(allProducts, liveBrands) {
+        (liveBrands.filter { it.activeBrand }.map { it.name } + allProducts.map { it.brand }).distinct().sorted()
+    }
+    val categoryChips = remember(liveCategories, language) {
+        if (liveCategories.isNotEmpty()) {
+            liveCategories.map { cat ->
+                val lbl = when (language) {
+                    AppLanguage.AZ -> cat.nameAz
+                    AppLanguage.EN -> cat.nameEn.ifBlank { cat.nameAz }
+                    AppLanguage.RU -> cat.nameRu.ifBlank { cat.nameAz }
+                }
+                cat.code to lbl
+            }
+        } else {
+            ProductCategory.entries.map { it.name to it.label(language) }
+        }
+    }
+    val filtered = remember(allProducts, searchQuery, selectedCategoryCode, selectedBrand, favoritesOnly, sortMode, favorites) {
         allProducts.filter { prod ->
             val q = searchQuery.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
@@ -114,8 +135,9 @@ fun StoreScreen(
                 prod.brand.lowercase().contains(q) ||
                 prod.viscosity.lowercase().contains(q) ||
                 prod.sku.lowercase().contains(q) ||
-                prod.oemApprovals.lowercase().contains(q)
-            val matchesCat = selectedCategory == null || prod.category == selectedCategory?.name
+                prod.oemApprovals.lowercase().contains(q) ||
+                prod.compatibleVehicles.lowercase().contains(q)
+            val matchesCat = selectedCategoryCode == null || prod.category == selectedCategoryCode
             val matchesBrand = selectedBrand == null || prod.brand == selectedBrand
             val matchesFav = !favoritesOnly || prod.id in favorites
             matchesQuery && matchesCat && matchesBrand && matchesFav
@@ -155,16 +177,16 @@ fun StoreScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     FilterChip(
-                        selected = selectedCategory == null,
-                        onClick = { selectedCategory = null },
+                        selected = selectedCategoryCode == null,
+                        onClick = { selectedCategoryCode = null },
                         label = { Text(strings.allCategories) }
                     )
                 }
-                items(ProductCategory.entries) { cat ->
+                items(categoryChips, key = { it.first }) { (code, label) ->
                     FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                        label = { Text(cat.label(language)) }
+                        selected = selectedCategoryCode == code,
+                        onClick = { selectedCategoryCode = if (selectedCategoryCode == code) null else code },
+                        label = { Text(label) }
                     )
                 }
             }
@@ -280,15 +302,27 @@ fun StoreScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Image(
-                    painter = painterResource(imageRes),
-                    contentDescription = prod.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
-                        .clip(MaterialTheme.shapes.large)
-                )
+                if (prod.imageUrl.startsWith("https://")) {
+                    AsyncImage(
+                        model = prod.imageUrl,
+                        contentDescription = prod.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .clip(MaterialTheme.shapes.large)
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(imageRes),
+                        contentDescription = prod.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .clip(MaterialTheme.shapes.large)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -316,6 +350,7 @@ fun StoreScreen(
                         if (prod.aceaSpec.isNotBlank()) SpecRow("ACEA", prod.aceaSpec)
                         if (prod.apiSpec.isNotBlank()) SpecRow("API", prod.apiSpec)
                         if (prod.oemApprovals.isNotBlank()) SpecRow(strings.approvals, prod.oemApprovals)
+                        if (prod.compatibleVehicles.isNotBlank()) SpecRow(if (language == AppLanguage.AZ) "Uyğun modellər" else if (language == AppLanguage.RU) "Совместимые авто" else "Compatible cars", prod.compatibleVehicles)
                         if (prod.warrantyInfo.isNotBlank()) SpecRow(strings.warranty, prod.warrantyInfo)
                         SpecRow(strings.inStock, "${prod.stockQty}")
                     }
@@ -567,12 +602,29 @@ fun CartCheckoutSheet(
                     Text(formatAzn(total, strings.currency), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
 
+                if (branch == null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StatusAmber.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = StatusAmber)
+                            Text("Aktiv təhvil filialı tapılmadı. Admin Paneldən filial aktivləşdirin.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+
                 Button(
                     onClick = {
-                        val b = branch ?: Branch(id = "branch_baku_main", name = "RX Auto — Bakı Əsas Filial")
-                        onPlaceOrder(b, paymentMethod, pickupWindow, appliedCoupon, orderNote)
+                        if (branch != null) {
+                            onPlaceOrder(branch, paymentMethod, pickupWindow, appliedCoupon, orderNote)
+                        }
                     },
-                    enabled = !isBusy && paymentMethod != PaymentMethod.ONLINE_UNCONFIGURED,
+                    enabled = !isBusy && branch != null && paymentMethod != PaymentMethod.ONLINE_UNCONFIGURED,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)

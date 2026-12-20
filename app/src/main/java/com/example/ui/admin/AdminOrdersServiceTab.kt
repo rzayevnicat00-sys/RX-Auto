@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.UiState
+import com.example.data.AdminAccount
 import com.example.data.BookingStatus
 import com.example.data.EditableServiceOffering
 import com.example.data.Order
@@ -55,7 +56,10 @@ import com.example.data.OrderStatus
 import com.example.data.RequestStatus
 import com.example.data.ServiceBooking
 import com.example.data.ServiceRequest
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.RxEmptyState
+import com.example.ui.components.RxErrorCard
+import com.example.ui.components.RxLoadingBox
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatAzn
@@ -68,7 +72,8 @@ import com.example.ui.theme.StatusRose
 @Composable
 fun AdminOrdersTab(
     ordersState: UiState<List<Order>>,
-    onUpdateOrderStatus: (Order, OrderStatus, Boolean) -> Unit
+    onUpdateOrderStatus: (Order, OrderStatus, Boolean) -> Unit,
+    onUpdatePaymentStatus: (Order, String) -> Unit
 ) {
     val orders = (ordersState as? UiState.Success)?.data.orEmpty()
     var filterStatus by remember { mutableStateOf<OrderStatus?>(null) }
@@ -131,40 +136,44 @@ fun AdminOrdersTab(
                 }
             }
         }
-        if (filtered.isEmpty()) {
-            item {
-                RxEmptyState(
-                    icon = Icons.Filled.ReceiptLong,
-                    title = "Sifariş tapılmadı",
-                    description = "Seçilmiş filtr üzrə sifariş yoxdur."
-                )
-            }
-        } else {
-            items(filtered, key = { it.id }) { o ->
-                val st = OrderStatus.safeFrom(o.status)
-                val color = when (st) {
-                    OrderStatus.COMPLETED, OrderStatus.COLLECTED, OrderStatus.READY_FOR_PICKUP -> StatusEmerald
-                    OrderStatus.CANCELLED, OrderStatus.REFUNDED -> StatusRose
-                    OrderStatus.PREPARING, OrderStatus.CONFIRMED, OrderStatus.DELIVERING -> StatusBlue
-                    else -> StatusAmber
+        when (ordersState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(ordersState.message) }
+            is UiState.Success -> if (filtered.isEmpty()) {
+                item {
+                    RxEmptyState(
+                        icon = Icons.Filled.ReceiptLong,
+                        title = "Sifariş tapılmadı",
+                        description = "Seçilmiş filtr üzrə sifariş yoxdur."
+                    )
                 }
-                Surface(
-                    onClick = { detailOrder = o },
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(o.orderNumber, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            StatusPill(st.label(AppLanguage.AZ), color.copy(alpha = 0.16f), color)
-                        }
-                        Text(o.itemsSummary, style = MaterialTheme.typography.bodyMedium)
-                        Text("${o.branchName} • ${o.pickupWindow} • ${o.paymentMethod}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(formatAzn(o.totalAzn), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("Statusu dəyiş →", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            } else {
+                items(filtered, key = { it.id }) { o ->
+                    val st = OrderStatus.safeFrom(o.status)
+                    val color = when (st) {
+                        OrderStatus.COMPLETED, OrderStatus.COLLECTED, OrderStatus.READY_FOR_PICKUP -> StatusEmerald
+                        OrderStatus.CANCELLED, OrderStatus.REFUNDED -> StatusRose
+                        OrderStatus.PREPARING, OrderStatus.CONFIRMED, OrderStatus.DELIVERING -> StatusBlue
+                        else -> StatusAmber
+                    }
+                    Surface(
+                        onClick = { detailOrder = o },
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(o.orderNumber, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                StatusPill(st.label(AppLanguage.AZ), color.copy(alpha = 0.16f), color)
+                            }
+                            Text(o.itemsSummary, style = MaterialTheme.typography.bodyMedium)
+                            Text("${o.branchName} • ${o.pickupWindow} • ${o.paymentMethod}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(formatAzn(o.totalAzn), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Statusu dəyiş →", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                 }
@@ -192,6 +201,18 @@ fun AdminOrdersTab(
                 Text("Müştəri ID: ${target.userId.take(12)}…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(target.itemsSummary, style = MaterialTheme.typography.bodyMedium)
                 Text("Ödəniş: ${target.paymentMethod} (${target.paymentStatus})", style = MaterialTheme.typography.bodySmall)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("PENDING_AT_BRANCH" to "Gözləyir", "PAID_VERIFIED" to "Təsdiqləndi", "REFUNDED" to "Geri ödənildi")) { (code, label) ->
+                        FilterChip(
+                            selected = target.paymentStatus == code,
+                            onClick = {
+                                onUpdatePaymentStatus(target, code)
+                                detailOrder = target.copy(paymentStatus = code)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
                 Text("Cəmi: ${formatAzn(target.totalAzn)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (target.note.isNotBlank()) Text("Qeyd: ${target.note}", style = MaterialTheme.typography.bodySmall)
 
@@ -223,18 +244,22 @@ fun AdminServiceTab(
     bookingsState: UiState<List<ServiceBooking>>,
     requestsState: UiState<List<ServiceRequest>>,
     offeringsState: UiState<List<EditableServiceOffering>>,
+    staffState: UiState<List<AdminAccount>>,
     isBusy: Boolean,
-    onUpdateBooking: (ServiceBooking, BookingStatus, Long, String, String, Double, String, String, Boolean, () -> Unit) -> Unit,
-    onUpdateRequest: (ServiceRequest, RequestStatus, String) -> Unit,
+    onUpdateBooking: (ServiceBooking, BookingStatus, Long, String, String, Double, String, String, Boolean, String, String, () -> Unit) -> Unit,
+    onUpdateRequest: (ServiceRequest, RequestStatus, String, String, String) -> Unit,
     onSaveOffering: (EditableServiceOffering, () -> Unit) -> Unit,
     onDeleteOffering: (EditableServiceOffering) -> Unit
 ) {
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val requests = (requestsState as? UiState.Success)?.data.orEmpty()
     val offerings = (offeringsState as? UiState.Success)?.data.orEmpty()
+    val staffList = (staffState as? UiState.Success)?.data.orEmpty().filter { it.activeAdmin }
 
     var editingBooking by remember { mutableStateOf<ServiceBooking?>(null) }
+    var editingRequest by remember { mutableStateOf<ServiceRequest?>(null) }
     var editingOffering by remember { mutableStateOf<EditableServiceOffering?>(null) }
+    var deletingOffering by remember { mutableStateOf<EditableServiceOffering?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -243,8 +268,21 @@ fun AdminServiceTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        when (bookingsState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(bookingsState.message) }
+            is UiState.Success -> Unit
+        }
+        when (requestsState) {
+            is UiState.Error -> item { RxErrorCard(requestsState.message) }
+            else -> Unit
+        }
+        when (offeringsState) {
+            is UiState.Error -> item { RxErrorCard(offeringsState.message) }
+            else -> Unit
+        }
         item { SectionHeader("Servis rezervasiyaları (${bookings.size})") }
-        if (bookings.isEmpty()) {
+        if (bookingsState is UiState.Success && bookings.isEmpty()) {
             item { RxEmptyState(Icons.Filled.Build, "Rezervasiya yoxdur", "Müştərilərin servis sifarişləri burada görünəcək.") }
         } else {
             items(bookings, key = { it.id }) { b ->
@@ -262,6 +300,9 @@ fun AdminServiceTab(
                             StatusPill(st.az, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                         Text("${b.vehicleLabel} • ${b.appointmentDate} ${b.appointmentTime}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (b.assignedStaffName.isNotBlank()) {
+                            Text("Təyin edilmiş usta: ${b.assignedStaffName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
                         Text(formatAzn(b.priceAzn), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -284,9 +325,13 @@ fun AdminServiceTab(
                     }
                     Text("${req.vehicleLabel} • ${req.contactPhone} • ${req.preferredDate} ${req.preferredTime}", style = MaterialTheme.typography.bodySmall)
                     Text(req.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (req.assignedStaffName.isNotBlank()) {
+                        Text("Təyin edilmiş əməkdaş: ${req.assignedStaffName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onUpdateRequest(req, RequestStatus.APPROVED, "Təsdiq olundu") }, modifier = Modifier.height(48.dp)) { Text("Təsdiqlə") }
-                        OutlinedButton(onClick = { onUpdateRequest(req, RequestStatus.REJECTED, "Uyğun vaxt yoxdur") }, modifier = Modifier.height(48.dp)) { Text("Rədd et") }
+                        OutlinedButton(onClick = { onUpdateRequest(req, RequestStatus.APPROVED, "Təsdiq olundu", req.assignedStaffUid, req.assignedStaffName) }, modifier = Modifier.height(48.dp)) { Text("Təsdiqlə") }
+                        OutlinedButton(onClick = { editingRequest = req }, modifier = Modifier.height(48.dp)) { Text("Təyin et") }
+                        OutlinedButton(onClick = { onUpdateRequest(req, RequestStatus.REJECTED, "Uyğun vaxt yoxdur", req.assignedStaffUid, req.assignedStaffName) }, modifier = Modifier.height(48.dp)) { Text("Rədd et") }
                     }
                 }
             }
@@ -317,7 +362,7 @@ fun AdminServiceTab(
                     }
                     Row {
                         IconButton(onClick = { editingOffering = off }) { Icon(Icons.Filled.Edit, contentDescription = "Düzəliş") }
-                        IconButton(onClick = { onDeleteOffering(off) }) { Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = StatusRose) }
+                        IconButton(onClick = { deletingOffering = off }) { Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = StatusRose) }
                     }
                 }
             }
@@ -344,6 +389,8 @@ fun AdminServiceTab(
         var qty by remember { mutableStateOf(if (bk.oilQuantityLiters > 0) bk.oilQuantityLiters.toString() else "4.0") }
         var filters by remember { mutableStateOf(bk.replacedFilters) }
         var notes by remember { mutableStateOf(bk.technicianNotes) }
+        var assignedUid by remember { mutableStateOf(bk.assignedStaffUid) }
+        var assignedName by remember { mutableStateOf(bk.assignedStaffName) }
         var issueReceipt by remember { mutableStateOf(true) }
 
         ModalBottomSheet(
@@ -364,6 +411,21 @@ fun AdminServiceTab(
                         FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st.az) })
                     }
                 }
+                OutlinedTextField(assignedName, { assignedName = it }, label = { Text("Təyin edilmiş usta / əməkdaş") }, modifier = Modifier.fillMaxWidth())
+                if (staffList.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(staffList, key = { it.userId }) { stf ->
+                            FilterChip(
+                                selected = assignedUid == stf.userId,
+                                onClick = {
+                                    assignedUid = stf.userId
+                                    assignedName = stf.fullName
+                                },
+                                label = { Text(stf.fullName) }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(km, { km = it }, label = { Text("Yürüş (km)") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(oil, { oil = it }, label = { Text("Dəyişilən yağ") }, modifier = Modifier.weight(1f))
@@ -382,7 +444,8 @@ fun AdminServiceTab(
                     onClick = {
                         onUpdateBooking(
                             bk, status, km.toLongOrNull() ?: bk.mileageKm, oil, visc,
-                            qty.toDoubleOrNull() ?: 0.0, filters, notes, issueReceipt
+                            qty.toDoubleOrNull() ?: 0.0, filters, notes, issueReceipt,
+                            assignedUid.trim(), assignedName.trim()
                         ) { editingBooking = null }
                     },
                     enabled = !isBusy,
@@ -390,6 +453,72 @@ fun AdminServiceTab(
                 ) { Text("Yadda saxla") }
             }
         }
+    }
+
+    val rq = editingRequest
+    if (rq != null) {
+        var reqStatus by remember { mutableStateOf(RequestStatus.safeFrom(rq.status)) }
+        var staffNote by remember { mutableStateOf(rq.staffNote) }
+        var assignedUid by remember { mutableStateOf(rq.assignedStaffUid) }
+        var assignedName by remember { mutableStateOf(rq.assignedStaffName) }
+        ModalBottomSheet(
+            onDismissRequest = { editingRequest = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Sorğunu təsdiqlə və təyin et", style = MaterialTheme.typography.headlineSmall)
+                Text("${rq.serviceType} • ${rq.vehicleLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(RequestStatus.entries) { st ->
+                        FilterChip(selected = reqStatus == st, onClick = { reqStatus = st }, label = { Text(st.az) })
+                    }
+                }
+                OutlinedTextField(assignedName, { assignedName = it }, label = { Text("Təyin edilmiş usta / əməkdaş") }, modifier = Modifier.fillMaxWidth())
+                if (staffList.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(staffList, key = { it.userId }) { stf ->
+                            FilterChip(
+                                selected = assignedUid == stf.userId,
+                                onClick = {
+                                    assignedUid = stf.userId
+                                    assignedName = stf.fullName
+                                },
+                                label = { Text(stf.fullName) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(staffNote, { staffNote = it }, label = { Text("Qeyd / cavab") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Button(
+                    onClick = {
+                        onUpdateRequest(rq, reqStatus, staffNote.trim(), assignedUid.trim(), assignedName.trim())
+                        editingRequest = null
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) { Text("Yadda saxla") }
+            }
+        }
+    }
+
+    val pendingDeleteOff = deletingOffering
+    if (pendingDeleteOff != null) {
+        ConfirmDeleteDialog(
+            title = "Xidməti sil?",
+            message = "\"${pendingDeleteOff.titleAz}\" xidmətini siyahıdan silmək istədiyinizə əminsiniz?",
+            onConfirm = {
+                onDeleteOffering(pendingDeleteOff)
+                deletingOffering = null
+            },
+            onDismiss = { deletingOffering = null }
+        )
     }
 
     val off = editingOffering

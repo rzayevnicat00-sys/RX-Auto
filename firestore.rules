@@ -58,27 +58,30 @@ service cloud.firestore {
     }
 
     function isAnyStaff() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'WAREHOUSE', 'SERVICE_MANAGER'];
+      return staffRole() in [
+        'SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER',
+        'SALES_STAFF', 'WAREHOUSE', 'SERVICE_MANAGER', 'TECHNICIAN', 'SUPPORT_STAFF'
+      ];
     }
 
     function canManageProducts() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'WAREHOUSE'];
+      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'];
     }
 
     function canManageOrders() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
+      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'SALES_STAFF'];
     }
 
     function canManageCustomers() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
+      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'SALES_STAFF', 'SUPPORT_STAFF'];
     }
 
     function canManageService() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'SERVICE_MANAGER'];
+      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'SERVICE_MANAGER', 'TECHNICIAN'];
     }
 
     function canManageCampaigns() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
+      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER'];
     }
 
     function isValidTimestamp(ts) {
@@ -97,6 +100,15 @@ service cloud.firestore {
       return !(field in data) || data[field] is bool;
     }
 
+    // Never allow Base64 image data inside Firestore documents.
+    function isOptionalSafeImageUrl(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is string &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || data[field].matches('^https://.*'))
+      );
+    }
+
     // 3. Entity validators
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() <= 128 &&
@@ -109,6 +121,7 @@ service cloud.firestore {
         data.bonusBalance is number && data.bonusBalance >= 0 && data.bonusBalance <= 10000000 &&
         data.preferredLanguage in ['AZ', 'EN', 'RU'] &&
         data.notificationsEnabled is bool &&
+        isOptionalBool(data, 'termsAccepted') &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -117,7 +130,10 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
-        data.role in ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'WAREHOUSE', 'SERVICE_MANAGER'] &&
+        data.role in [
+          'SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER',
+          'SALES_STAFF', 'WAREHOUSE', 'SERVICE_MANAGER', 'TECHNICIAN', 'SUPPORT_STAFF'
+        ] &&
         data.activeAdmin is bool &&
         isOptionalString(data, 'permissionsNote', 300) &&
         isOptionalString(data, 'grantedByUid', 128) &&
@@ -163,7 +179,17 @@ service cloud.firestore {
         data.nameAz is string && data.nameAz.size() >= 2 && data.nameAz.size() <= 80 &&
         isOptionalString(data, 'nameEn', 80) &&
         isOptionalString(data, 'nameRu', 80) &&
+        isOptionalString(data, 'parentCode', 48) &&
         data.activeCategory is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBrand(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isOptionalString(data, 'country', 80) &&
+        isOptionalSafeImageUrl(data, 'logoUrl', 1024) &&
+        data.activeBrand is bool &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -187,7 +213,25 @@ service cloud.firestore {
         data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 32 &&
         data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 32 &&
         isOptionalString(data, 'bannerText', 180) &&
+        isOptionalSafeImageUrl(data, 'imageUrl', 1024) &&
         data.activeCampaign is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSystemSettings(data) {
+      return data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120 &&
+        isOptionalString(data, 'supportEmail', 180) &&
+        isOptionalString(data, 'supportPhone', 40) &&
+        isOptionalString(data, 'whatsappNumber', 40) &&
+        data.currencyLabel is string && data.currencyLabel.size() >= 1 && data.currencyLabel.size() <= 16 &&
+        isOptionalNumber(data, 'bonusEarnPercent', 0, 50) &&
+        isOptionalNumber(data, 'minOrderForBonusAzn', 0, 10000) &&
+        data.maintenanceMode is bool &&
+        isOptionalString(data, 'branchPickupNotice', 400) &&
+        isOptionalString(data, 'announcementBannerText', 240) &&
+        data.paymentOnlineEnabled is bool &&
+        isOptionalString(data, 'updatedByEmail', 180) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -249,6 +293,8 @@ service cloud.firestore {
         isOptionalString(data, 'apiSpec', 60) &&
         isOptionalNumber(data, 'recommendedLiters', 0, 50) &&
         data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 80 &&
+        isOptionalSafeImageUrl(data, 'imageUrl', 1024) &&
+        isOptionalString(data, 'compatibleVehicles', 400) &&
         data.description is string && data.description.size() >= 1 && data.description.size() <= 1200 &&
         isOptionalString(data, 'warrantyInfo', 240) &&
         isValidTimestamp(data.createdAt) &&
@@ -312,6 +358,8 @@ service cloud.firestore {
         isOptionalNumber(data, 'oilQuantityLiters', 0, 50) &&
         isOptionalString(data, 'replacedFilters', 240) &&
         isOptionalString(data, 'technicianNotes', 800) &&
+        isOptionalString(data, 'assignedStaffUid', 128) &&
+        isOptionalString(data, 'assignedStaffName', 120) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -330,6 +378,8 @@ service cloud.firestore {
           'CONFIRMED', 'IN_SERVICE', 'COMPLETED', 'REJECTED', 'CANCELLED'
         ] &&
         isOptionalString(data, 'staffNote', 500) &&
+        isOptionalString(data, 'assignedStaffUid', 128) &&
+        isOptionalString(data, 'assignedStaffName', 120) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -434,12 +484,26 @@ service cloud.firestore {
       allow list: if isSignedIn();
       allow create: if isValidId(categoryId) && canManageProducts() &&
         incoming().keys().hasAll(['code', 'nameAz', 'activeCategory', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['code', 'nameAz', 'nameEn', 'nameRu', 'activeCategory', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['code', 'nameAz', 'nameEn', 'nameRu', 'parentCode', 'activeCategory', 'createdAt', 'updatedAt']) &&
         isValidCustomCategory(incoming());
       allow update: if isValidId(categoryId) && canManageProducts() &&
         isValidCustomCategory(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // Brands (admin managed)
+    match /brands/{brandId} {
+      allow get: if isValidId(brandId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(brandId) && canManageProducts() &&
+        incoming().keys().hasAll(['name', 'activeBrand', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'country', 'logoUrl', 'activeBrand', 'createdAt', 'updatedAt']) &&
+        isValidBrand(incoming());
+      allow update: if isValidId(brandId) && canManageProducts() &&
+        isValidBrand(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(brandId) && isAdmin();
     }
 
     // Service catalog offerings
@@ -462,12 +526,30 @@ service cloud.firestore {
       allow list: if isSignedIn();
       allow create: if isValidId(campaignId) && canManageCampaigns() &&
         incoming().keys().hasAll(['title', 'description', 'discountPercent', 'startDate', 'endDate', 'activeCampaign', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['title', 'description', 'discountPercent', 'startDate', 'endDate', 'bannerText', 'activeCampaign', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'description', 'discountPercent', 'startDate', 'endDate', 'bannerText', 'imageUrl', 'activeCampaign', 'createdAt', 'updatedAt']) &&
         isValidCampaign(incoming());
       allow update: if isValidId(campaignId) && canManageCampaigns() &&
         isValidCampaign(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(campaignId) && isAdmin();
+    }
+
+    // Global system settings (readable by signed-in users, editable by Admin/Super Admin)
+    match /systemSettings/{settingsId} {
+      allow get: if isValidId(settingsId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(settingsId) && isAdmin() &&
+        incoming().keys().hasAll(['businessName', 'currencyLabel', 'maintenanceMode', 'paymentOnlineEnabled', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'businessName', 'supportEmail', 'supportPhone', 'whatsappNumber', 'currencyLabel',
+          'bonusEarnPercent', 'minOrderForBonusAzn', 'maintenanceMode', 'branchPickupNotice',
+          'announcementBannerText', 'paymentOnlineEnabled', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSystemSettings(incoming());
+      allow update: if isValidId(settingsId) && isAdmin() &&
+        isValidSystemSettings(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(settingsId) && isSuperAdmin();
     }
 
     // Notifications (broadcast or user-targeted)
@@ -501,7 +583,7 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'fullName', 'phone', 'email', 'accountActive', 'role', 'membershipTier',
-          'bonusBalance', 'preferredLanguage', 'notificationsEnabled',
+          'bonusBalance', 'preferredLanguage', 'notificationsEnabled', 'termsAccepted',
           'createdAt', 'updatedAt'
         ]) &&
         isValidUserProfile(incoming());
@@ -519,7 +601,7 @@ service cloud.firestore {
             incoming().bonusBalance == existing().bonusBalance &&
             (!('accountActive' in incoming()) || incoming().accountActive == existing().accountActive) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'phone', 'preferredLanguage', 'notificationsEnabled', 'updatedAt'
+              'fullName', 'phone', 'preferredLanguage', 'notificationsEnabled', 'termsAccepted', 'updatedAt'
             ]))
         );
 
@@ -583,8 +665,8 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'name', 'brand', 'sku', 'barcode', 'category', 'viscosity', 'packageSize',
           'priceAzn', 'discountAzn', 'stockQty', 'lowStockThreshold', 'activeProduct',
-          'oemApprovals', 'aceaSpec', 'apiSpec', 'recommendedLiters', 'imageKey',
-          'description', 'warrantyInfo', 'createdAt', 'updatedAt'
+          'oemApprovals', 'aceaSpec', 'apiSpec', 'recommendedLiters', 'imageKey', 'imageUrl',
+          'compatibleVehicles', 'description', 'warrantyInfo', 'createdAt', 'updatedAt'
         ]) &&
         isValidProduct(incoming());
       allow update: if isValidId(productId) && canManageProducts() &&
@@ -670,7 +752,7 @@ service cloud.firestore {
           'serviceName', 'serviceCategory', 'durationMinutes', 'priceAzn',
           'appointmentDate', 'appointmentTime', 'status', 'mileageKm',
           'replacedOil', 'oilViscosity', 'oilQuantityLiters', 'replacedFilters',
-          'technicianNotes', 'createdAt', 'updatedAt'
+          'technicianNotes', 'assignedStaffUid', 'assignedStaffName', 'createdAt', 'updatedAt'
         ]) &&
         isValidServiceBooking(incoming());
       allow update: if isValidId(bookingId) && isSignedIn() &&
@@ -700,7 +782,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'userId', 'vehicleId', 'vehicleLabel', 'contactPhone', 'serviceType',
           'description', 'preferredDate', 'preferredTime', 'status', 'staffNote',
-          'createdAt', 'updatedAt'
+          'assignedStaffUid', 'assignedStaffName', 'createdAt', 'updatedAt'
         ]) &&
         isValidServiceRequest(incoming());
       allow update: if isValidId(requestId) && isSignedIn() &&

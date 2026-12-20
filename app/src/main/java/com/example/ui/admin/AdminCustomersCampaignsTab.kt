@@ -1,5 +1,9 @@
 package com.example.ui.admin
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,15 +22,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -41,10 +50,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.core.UiState
 import com.example.data.AppNotification
 import com.example.data.Campaign
@@ -55,7 +66,10 @@ import com.example.data.ServiceBooking
 import com.example.data.SupportTicket
 import com.example.data.TicketStatus
 import com.example.data.UserProfile
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.RxEmptyState
+import com.example.ui.components.RxErrorCard
+import com.example.ui.components.RxLoadingBox
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatAzn
@@ -75,7 +89,15 @@ fun AdminCustomersTab(
 ) {
     val customers = (customersState as? UiState.Success)?.data.orEmpty()
     val orders = (ordersState as? UiState.Success)?.data.orEmpty()
+    var query by remember { mutableStateOf("") }
     var selectedCustomer by remember { mutableStateOf<UserProfile?>(null) }
+
+    val filtered = remember(customers, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) customers else customers.filter {
+            it.fullName.lowercase().contains(q) || it.email.lowercase().contains(q) || it.phone.lowercase().contains(q)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -84,34 +106,48 @@ fun AdminCustomersTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { SectionHeader("Müştərilər (${customers.size})") }
-        if (customers.isEmpty()) {
-            item { RxEmptyState(Icons.Filled.People, "Müştəri yoxdur", "Qeydiyyatdan keçən müştərilər burada görünəcək.") }
-        } else {
-            items(customers, key = { it.id }) { c ->
-                val orderCount = orders.count { it.userId == c.id }
-                Surface(
-                    onClick = { selectedCustomer = c },
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Ad, e-poçt və ya telefon axtar...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item { SectionHeader("Müştərilər (${filtered.size})") }
+        when (customersState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(customersState.message) }
+            is UiState.Success -> if (filtered.isEmpty()) {
+                item { RxEmptyState(Icons.Filled.People, "Müştəri tapılmadı", "Qeydiyyatdan keçən müştərilər burada görünəcək.") }
+            } else {
+                items(filtered, key = { it.id }) { c ->
+                    val orderCount = orders.count { it.userId == c.id }
+                    Surface(
+                        onClick = { selectedCustomer = c },
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(c.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(c.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${c.phone.ifBlank { "Telefon yoxdur" }} • Sifariş: $orderCount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(c.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(c.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${c.phone.ifBlank { "Telefon yoxdur" }} • Sifariş: $orderCount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            StatusPill(
+                                text = if (c.accountActive) "Aktiv" else "Deaktiv",
+                                containerColor = if (c.accountActive) StatusEmerald.copy(alpha = 0.16f) else StatusRose.copy(alpha = 0.16f),
+                                contentColor = if (c.accountActive) StatusEmerald else StatusRose
+                            )
                         }
-                        StatusPill(
-                            text = if (c.accountActive) "Aktiv" else "Deaktiv",
-                            containerColor = if (c.accountActive) StatusEmerald.copy(alpha = 0.16f) else StatusRose.copy(alpha = 0.16f),
-                            contentColor = if (c.accountActive) StatusEmerald else StatusRose
-                        )
                     }
                 }
             }
@@ -137,6 +173,7 @@ fun AdminCustomersTab(
                 Text("${target.email} • ${target.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Üzv səviyyəsi: ${target.membershipTier} • Bonus: ${target.bonusBalance.toInt()}", style = MaterialTheme.typography.bodyMedium)
                 Text("Sifariş sayı: ${userOrders.size} • Ümumi: ${formatAzn(userOrders.sumOf { it.totalAzn })}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Şərtlər razılığı: ${if (target.termsAccepted) "Qəbul edilib" else "Qeyd olunmayıb"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("UID: ${target.id}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -175,14 +212,19 @@ fun AdminCampaignsTab(
     campaignsState: UiState<List<Campaign>>,
     couponsState: UiState<List<Coupon>>,
     isBusy: Boolean,
+    onUploadBannerImage: (Uri, String, (String) -> Unit) -> Unit,
     onSaveCampaign: (Campaign, () -> Unit) -> Unit,
     onToggleCampaign: (Campaign, Boolean) -> Unit,
+    onDeleteCampaign: (Campaign) -> Unit,
     onCreateCoupon: (String, Double, Double, Long, String, () -> Unit) -> Unit,
-    onToggleCoupon: (Coupon, Boolean) -> Unit
+    onToggleCoupon: (Coupon, Boolean) -> Unit,
+    onDeleteCoupon: (Coupon) -> Unit
 ) {
     val campaigns = (campaignsState as? UiState.Success)?.data.orEmpty()
     val coupons = (couponsState as? UiState.Success)?.data.orEmpty()
     var editingCampaign by remember { mutableStateOf<Campaign?>(null) }
+    var deletingCampaign by remember { mutableStateOf<Campaign?>(null) }
+    var deletingCoupon by remember { mutableStateOf<Coupon?>(null) }
     var showCouponSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -206,10 +248,59 @@ fun AdminCampaignsTab(
         }
 
         item { SectionHeader("Kampaniyalar (${campaigns.size})") }
-        if (campaigns.isEmpty()) {
-            item { RxEmptyState(Icons.Filled.Campaign, "Aktiv kampaniya yoxdur", "Ana səhifədə görünəcək endirim kampaniyası yaradın.") }
-        } else {
-            items(campaigns, key = { it.id }) { c ->
+        when (campaignsState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(campaignsState.message) }
+            is UiState.Success -> if (campaigns.isEmpty()) {
+                item { RxEmptyState(Icons.Filled.Campaign, "Aktiv kampaniya yoxdur", "Ana səhifədə görünəcək endirim kampaniyası yaradın.") }
+            } else {
+                items(campaigns, key = { it.id }) { c ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (c.imageUrl.startsWith("https://")) {
+                                AsyncImage(
+                                    model = c.imageUrl,
+                                    contentDescription = c.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxWidth().height(110.dp).clip(MaterialTheme.shapes.small)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${c.title} (${c.discountPercent.toInt()}%)", style = MaterialTheme.typography.titleMedium)
+                                    Text("${c.startDate} → ${c.endDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (c.bannerText.isNotBlank()) Text(c.bannerText, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Switch(checked = c.activeCampaign, onCheckedChange = { onToggleCampaign(c, it) })
+                            }
+                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                IconButton(onClick = { editingCampaign = c }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Düzəliş")
+                                }
+                                IconButton(onClick = { deletingCampaign = c }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = StatusRose)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { SectionHeader("Endirim kuponları (${coupons.size})") }
+        when (couponsState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(couponsState.message) }
+            is UiState.Success -> items(coupons, key = { it.id }) { cp ->
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -222,38 +313,46 @@ fun AdminCampaignsTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("${c.title} (${c.discountPercent.toInt()}%)", style = MaterialTheme.typography.titleMedium)
-                            Text("${c.startDate} → ${c.endDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (c.bannerText.isNotBlank()) Text(c.bannerText, style = MaterialTheme.typography.bodySmall)
+                            Text("${cp.code} — ${cp.discountPercent.toInt()}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Min: ${formatAzn(cp.minOrderAzn)} • Limit: ${if (cp.usageLimit > 0) cp.usageLimit else "∞"} ${if (cp.expiresAt.isNotBlank()) "• Bitmə: ${cp.expiresAt}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Switch(checked = c.activeCampaign, onCheckedChange = { onToggleCampaign(c, it) })
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(checked = cp.activeCoupon, onCheckedChange = { onToggleCoupon(cp, it) })
+                            IconButton(onClick = { deletingCoupon = cp }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Kuponu sil", tint = StatusRose)
+                            }
+                        }
                     }
-                }
-            }
-        }
-
-        item { SectionHeader("Endirim kuponları (${coupons.size})") }
-        items(coupons, key = { it.id }) { cp ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${cp.code} — ${cp.discountPercent.toInt()}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Min: ${formatAzn(cp.minOrderAzn)} • Limit: ${if (cp.usageLimit > 0) cp.usageLimit else "∞"} ${if (cp.expiresAt.isNotBlank()) "• Bitmə: ${cp.expiresAt}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = cp.activeCoupon, onCheckedChange = { onToggleCoupon(cp, it) })
                 }
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+
+    val pendingCmpDelete = deletingCampaign
+    if (pendingCmpDelete != null) {
+        ConfirmDeleteDialog(
+            title = "Kampaniyanı sil?",
+            message = "\"${pendingCmpDelete.title}\" kampaniyasını silmək istədiyinizə əminsiniz?",
+            onConfirm = {
+                onDeleteCampaign(pendingCmpDelete)
+                deletingCampaign = null
+            },
+            onDismiss = { deletingCampaign = null }
+        )
+    }
+
+    val pendingCouponDelete = deletingCoupon
+    if (pendingCouponDelete != null) {
+        ConfirmDeleteDialog(
+            title = "Kuponu sil?",
+            message = "\"${pendingCouponDelete.code}\" kuponunu silmək istədiyinizə əminsiniz?",
+            onConfirm = {
+                onDeleteCoupon(pendingCouponDelete)
+                deletingCoupon = null
+            },
+            onDismiss = { deletingCoupon = null }
+        )
     }
 
     val cmp = editingCampaign
@@ -264,6 +363,17 @@ fun AdminCampaignsTab(
         var start by remember { mutableStateOf(cmp.startDate.ifBlank { "2026-12-20" }) }
         var end by remember { mutableStateOf(cmp.endDate.ifBlank { "2027-01-20" }) }
         var banner by remember { mutableStateOf(cmp.bannerText) }
+        var imageUrl by remember { mutableStateOf(cmp.imageUrl) }
+
+        val bannerPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) {
+                onUploadBannerImage(uri, title.ifBlank { "CAMPAIGN" }) { url -> imageUrl = url }
+            }
+        }
+        val urlInvalid = imageUrl.isNotBlank() && !imageUrl.trim().startsWith("https://")
+
         ModalBottomSheet(onDismissRequest = { editingCampaign = null }) {
             Column(
                 Modifier
@@ -273,7 +383,7 @@ fun AdminCampaignsTab(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Kampaniya yarat", style = MaterialTheme.typography.headlineSmall)
+                Text(if (cmp.id.isBlank()) "Kampaniya yarat" else "Kampaniyaya düzəliş", style = MaterialTheme.typography.headlineSmall)
                 OutlinedTextField(title, { title = it }, label = { Text("Başlıq") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(desc, { desc = it }, label = { Text("Təsvir") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(banner, { banner = it }, label = { Text("Banner mətni") }, modifier = Modifier.fillMaxWidth())
@@ -282,6 +392,33 @@ fun AdminCampaignsTab(
                     OutlinedTextField(start, { start = it }, label = { Text("Başlama") }, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(end, { end = it }, label = { Text("Bitmə tarixi") }, modifier = Modifier.fillMaxWidth())
+                if (imageUrl.startsWith("https://")) {
+                    AsyncImage(
+                        model = imageUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(130.dp).clip(MaterialTheme.shapes.medium)
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Banner şəkli yüklə (Firebase Storage)")
+                }
+                OutlinedTextField(
+                    value = imageUrl,
+                    onValueChange = { imageUrl = it },
+                    label = { Text("Banner HTTPS URL (ixtiyari, Base64 yox)") },
+                    isError = urlInvalid,
+                    supportingText = if (urlInvalid) { { Text("Yalnız https:// linki qəbul edilir") } } else null,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Button(
                     onClick = {
                         onSaveCampaign(
@@ -292,11 +429,12 @@ fun AdminCampaignsTab(
                                 startDate = start.trim(),
                                 endDate = end.trim(),
                                 bannerText = banner.trim(),
-                                activeCampaign = true
+                                imageUrl = imageUrl.trim(),
+                                activeCampaign = if (cmp.id.isBlank()) true else cmp.activeCampaign
                             )
                         ) { editingCampaign = null }
                     },
-                    enabled = !isBusy && title.trim().length >= 2,
+                    enabled = !isBusy && !urlInvalid && title.trim().length >= 2,
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) { Text("Yadda saxla") }
             }

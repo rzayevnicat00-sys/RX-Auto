@@ -22,16 +22,19 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
@@ -41,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -129,6 +133,8 @@ fun AdminPanelScreen(
 
     val productsState by vm.products.collectAsStateWithLifecycle()
     val categoriesState by vm.categories.collectAsStateWithLifecycle()
+    val brandsState by vm.brands.collectAsStateWithLifecycle()
+    val branchesState by vm.branches.collectAsStateWithLifecycle()
     val movementsState by vm.stockMovements.collectAsStateWithLifecycle()
     val ordersState by vm.orders.collectAsStateWithLifecycle()
     val bookingsState by vm.bookings.collectAsStateWithLifecycle()
@@ -140,6 +146,7 @@ fun AdminPanelScreen(
     val notificationsState by vm.notifications.collectAsStateWithLifecycle()
     val ticketsState by vm.tickets.collectAsStateWithLifecycle()
     val staffState by vm.staffAccounts.collectAsStateWithLifecycle()
+    val systemSettingsState by vm.systemSettings.collectAsStateWithLifecycle()
     val auditState by vm.auditLogs.collectAsStateWithLifecycle()
     val accessState by vm.accessLogs.collectAsStateWithLifecycle()
 
@@ -303,11 +310,15 @@ fun AdminPanelScreen(
             },
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .padding(innerPadding)
                     .fillMaxSize()
             ) {
+                if (isBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (section) {
                     AdminSection.DASHBOARD -> AdminDashboardTab(
                         role = role,
@@ -324,11 +335,31 @@ fun AdminPanelScreen(
                         role = role,
                         productsState = productsState,
                         categoriesState = categoriesState,
+                        brandsState = brandsState,
                         isBusy = isBusy,
+                        onUploadImage = vm::uploadProductImage,
                         onSaveProduct = vm::saveProduct,
                         onSetActive = vm::setProductActive,
                         onDeleteProduct = vm::deleteProduct,
-                        onSaveCategory = vm::saveCategory
+                        onSaveCategory = { c, az, en, ru, parent, done ->
+                            vm.saveCategory(c, az, en, ru, parentCode = parent, onDone = done)
+                        }
+                    )
+                    AdminSection.CATEGORIES -> AdminCategoriesTab(
+                        role = role,
+                        categoriesState = categoriesState,
+                        isBusy = isBusy,
+                        onSaveCategory = { c, az, en, ru, id, active, parent, done ->
+                            vm.saveCategory(c, az, en, ru, id, active, parent, done)
+                        },
+                        onDeleteCategory = vm::deleteCategory
+                    )
+                    AdminSection.BRANDS -> AdminBrandsTab(
+                        role = role,
+                        brandsState = brandsState,
+                        isBusy = isBusy,
+                        onSaveBrand = vm::saveBrand,
+                        onDeleteBrand = vm::deleteBrand
                     )
                     AdminSection.INVENTORY -> AdminInventoryTab(
                         productsState = productsState,
@@ -338,17 +369,26 @@ fun AdminPanelScreen(
                     )
                     AdminSection.ORDERS -> AdminOrdersTab(
                         ordersState = ordersState,
-                        onUpdateOrderStatus = vm::updateOrderStatus
+                        onUpdateOrderStatus = vm::updateOrderStatus,
+                        onUpdatePaymentStatus = vm::updateOrderPaymentStatus
                     )
                     AdminSection.SERVICE -> AdminServiceTab(
                         bookingsState = bookingsState,
                         requestsState = requestsState,
                         offeringsState = offeringsState,
+                        staffState = staffState,
                         isBusy = isBusy,
                         onUpdateBooking = vm::updateBooking,
                         onUpdateRequest = vm::updateServiceRequest,
                         onSaveOffering = vm::saveServiceOffering,
                         onDeleteOffering = vm::deleteServiceOffering
+                    )
+                    AdminSection.BRANCHES -> AdminBranchesTab(
+                        role = role,
+                        branchesState = branchesState,
+                        isBusy = isBusy,
+                        onSaveBranch = vm::saveBranch,
+                        onDeleteBranch = vm::deleteBranch
                     )
                     AdminSection.CUSTOMERS -> AdminCustomersTab(
                         customersState = customersState,
@@ -361,10 +401,13 @@ fun AdminPanelScreen(
                         campaignsState = campaignsState,
                         couponsState = couponsState,
                         isBusy = isBusy,
+                        onUploadBannerImage = { uri, hint, done -> vm.uploadStorageImage(uri, "campaigns", hint, done) },
                         onSaveCampaign = vm::saveCampaign,
                         onToggleCampaign = vm::toggleCampaign,
+                        onDeleteCampaign = vm::deleteCampaign,
                         onCreateCoupon = vm::createCoupon,
-                        onToggleCoupon = vm::toggleCoupon
+                        onToggleCoupon = vm::toggleCoupon,
+                        onDeleteCoupon = vm::deleteCoupon
                     )
                     AdminSection.NOTIFICATIONS -> AdminNotificationsTab(
                         notificationsState = notificationsState,
@@ -387,10 +430,17 @@ fun AdminPanelScreen(
                         isBusy = isBusy,
                         onSaveStaff = vm::saveAdminAccount
                     )
+                    AdminSection.SETTINGS -> AdminSettingsTab(
+                        role = role,
+                        settingsState = systemSettingsState,
+                        isBusy = isBusy,
+                        onSaveSettings = vm::saveSystemSettings
+                    )
                     AdminSection.AUDIT -> AdminAuditTab(
                         auditState = auditState,
                         accessState = accessState
                     )
+                }
                 }
             }
         }
@@ -422,14 +472,18 @@ fun AdminPanelScreen(
 private fun AdminSection.iconVector(): ImageVector = when (this) {
     AdminSection.DASHBOARD -> Icons.Filled.Dashboard
     AdminSection.PRODUCTS -> Icons.Filled.Storefront
+    AdminSection.CATEGORIES -> Icons.Filled.Category
+    AdminSection.BRANDS -> Icons.Filled.Label
     AdminSection.INVENTORY -> Icons.Filled.Inventory2
     AdminSection.ORDERS -> Icons.Filled.ReceiptLong
     AdminSection.SERVICE -> Icons.Filled.Build
+    AdminSection.BRANCHES -> Icons.Filled.Storefront
     AdminSection.CUSTOMERS -> Icons.Filled.People
     AdminSection.CAMPAIGNS -> Icons.Filled.Campaign
     AdminSection.NOTIFICATIONS -> Icons.Filled.Notifications
     AdminSection.REPORTS -> Icons.Filled.Assessment
     AdminSection.TICKETS -> Icons.Filled.SupportAgent
     AdminSection.STAFF -> Icons.Filled.AdminPanelSettings
+    AdminSection.SETTINGS -> Icons.Filled.Settings
     AdminSection.AUDIT -> Icons.Filled.History
 }

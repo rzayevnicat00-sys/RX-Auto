@@ -53,13 +53,14 @@ import com.example.core.RxStrings
 import com.example.core.UiState
 import com.example.data.BookingStatus
 import com.example.data.Branch
-import com.example.data.DefaultServiceOfferings
 import com.example.data.RequestStatus
 import com.example.data.ServiceBooking
 import com.example.data.ServiceOffering
 import com.example.data.ServiceRequest
 import com.example.data.Vehicle
 import com.example.ui.components.RxEmptyState
+import com.example.ui.components.RxErrorCard
+import com.example.ui.components.RxLoadingBox
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatAzn
@@ -89,10 +90,9 @@ fun ServiceScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val vehicles = (vehiclesState as? UiState.Success)?.data.orEmpty()
     val branch = (branchesState as? UiState.Success)?.data?.firstOrNull { it.activeBranch }
-        ?: Branch(id = "branch_baku_main", name = "RX Auto — Bakı Əsas Filial", serviceBayCount = 3L)
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
     val requests = (requestsState as? UiState.Success)?.data.orEmpty()
-    val offerings = remember(liveOfferings) { liveOfferings.ifEmpty { DefaultServiceOfferings } }
+    val offerings = liveOfferings
 
     Column(
         modifier = Modifier
@@ -106,23 +106,30 @@ fun ServiceScreen(
         }
 
         when (selectedTab) {
-            0 -> BookAppointmentTab(
-                language = language,
-                strings = strings,
-                vehicles = vehicles,
-                branch = branch,
-                offerings = offerings,
-                existingBookings = bookings,
-                isBusy = isBusy,
-                onCreateBooking = { v, b, o, d, t ->
-                    onCreateBooking(v, b, o, d, t) { selectedTab = 2 }
-                },
-                onNavigateGarage = onNavigateGarage
-            )
+            0 -> {
+                when (branchesState) {
+                    is UiState.Loading -> RxLoadingBox()
+                    is UiState.Error -> RxErrorCard(branchesState.message)
+                    is UiState.Success -> BookAppointmentTab(
+                        language = language,
+                        strings = strings,
+                        vehicles = vehicles,
+                        branch = branch,
+                        offerings = offerings,
+                        existingBookings = bookings,
+                        isBusy = isBusy,
+                        onCreateBooking = { v, b, o, d, t ->
+                            onCreateBooking(v, b, o, d, t) { selectedTab = 2 }
+                        },
+                        onNavigateGarage = onNavigateGarage
+                    )
+                }
+            }
             1 -> ServiceRequestTab(
                 language = language,
                 strings = strings,
                 vehicles = vehicles,
+                offerings = offerings,
                 isBusy = isBusy,
                 onSubmit = { vId, vLbl, phone, srv, desc, date, time ->
                     onCreateRequest(vId, vLbl, phone, srv, desc, date, time) { selectedTab = 2 }
@@ -144,15 +151,32 @@ private fun BookAppointmentTab(
     language: AppLanguage,
     strings: RxStrings,
     vehicles: List<Vehicle>,
-    branch: Branch,
+    branch: Branch?,
     offerings: List<ServiceOffering>,
     existingBookings: List<ServiceBooking>,
     isBusy: Boolean,
     onCreateBooking: (Vehicle, Branch, ServiceOffering, String, String) -> Unit,
     onNavigateGarage: () -> Unit
 ) {
+    if (branch == null) {
+        RxEmptyState(
+            icon = Icons.Filled.Build,
+            title = strings.serviceTitle,
+            description = "Aktiv filial hələ konfiqurasiya edilməyib. Admin Paneldən filial əlavə edin."
+        )
+        return
+    }
+    if (offerings.isEmpty()) {
+        RxEmptyState(
+            icon = Icons.Filled.Build,
+            title = strings.serviceTitle,
+            description = "Aktiv servis xidməti tapılmadı. Admin Paneldən xidmət növlərini əlavə edin."
+        )
+        return
+    }
     var selectedVehicleId by remember(vehicles) { mutableStateOf(vehicles.firstOrNull { it.primaryVehicle }?.id ?: vehicles.firstOrNull()?.id) }
-    var selectedOffering by remember(offerings) { mutableStateOf(offerings.first()) }
+    var selectedOfferingId by remember(offerings) { mutableStateOf(offerings.first().id) }
+    val selectedOffering = offerings.firstOrNull { it.id == selectedOfferingId } ?: offerings.first()
     val nextDays = remember {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val cal = Calendar.getInstance()
@@ -236,7 +260,7 @@ private fun BookAppointmentTab(
             items(offerings, key = { it.id }) { srv ->
                 val isSelected = srv.id == selectedOffering.id
                 Surface(
-                    onClick = { selectedOffering = srv },
+                    onClick = { selectedOfferingId = srv.id },
                     shape = MaterialTheme.shapes.medium,
                     color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
@@ -305,16 +329,17 @@ private fun ServiceRequestTab(
     language: AppLanguage,
     strings: RxStrings,
     vehicles: List<Vehicle>,
+    offerings: List<ServiceOffering>,
     isBusy: Boolean,
     onSubmit: (String, String, String, String, String, String, String) -> Unit
 ) {
     var vehicleLabel by remember(vehicles) { mutableStateOf(vehicles.firstOrNull()?.displayName() ?: "") }
     val vehicleId = vehicles.firstOrNull { it.displayName() == vehicleLabel }?.id ?: ""
     var phone by remember { mutableStateOf("+994 ") }
-    var serviceType by remember { mutableStateOf(DefaultServiceOfferings.first().title(language)) }
+    var serviceType by remember(offerings) { mutableStateOf(offerings.firstOrNull()?.title(language) ?: "") }
     var desc by remember { mutableStateOf("") }
-    var prefDate by remember { mutableStateOf("2026-12-22") }
-    var prefTime by remember { mutableStateOf("11:00") }
+    var prefDate by remember { mutableStateOf("") }
+    var prefTime by remember { mutableStateOf("") }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),

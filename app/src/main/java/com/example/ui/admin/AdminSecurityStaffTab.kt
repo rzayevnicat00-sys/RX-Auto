@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +51,8 @@ import com.example.data.AdminAccount
 import com.example.data.AdminRole
 import com.example.data.AuditLogEntry
 import com.example.ui.components.RxEmptyState
+import com.example.ui.components.RxErrorCard
+import com.example.ui.components.RxLoadingBox
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.StatusAmber
@@ -64,8 +67,19 @@ fun AdminStaffTab(
     onSaveStaff: (String, String, String, AdminRole, Boolean, String, Boolean, () -> Unit) -> Unit
 ) {
     val accounts = (staffState as? UiState.Success)?.data.orEmpty()
+    var query by remember { mutableStateOf("") }
+    var filterRole by remember { mutableStateOf<AdminRole?>(null) }
     var editingAccount by remember { mutableStateOf<AdminAccount?>(null) }
     var isEditingExisting by remember { mutableStateOf(false) }
+
+    val filtered = remember(accounts, query, filterRole) {
+        val q = query.trim().lowercase()
+        accounts.filter { acc ->
+            val matchQ = q.isEmpty() || acc.fullName.lowercase().contains(q) || acc.email.lowercase().contains(q) || acc.userId.lowercase().contains(q)
+            val matchRole = filterRole == null || acc.role == filterRole?.name
+            matchQ && matchRole
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -94,39 +108,71 @@ fun AdminStaffTab(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        item { SectionHeader("Heyət hesabları (${accounts.size})") }
-        if (accounts.isEmpty()) {
-            item { RxEmptyState(Icons.Filled.AdminPanelSettings, "Əlavə admin hesabı yoxdur", "Yeni rol təyin etmək üçün Firebase UID əlavə edin.") }
-        } else {
-            items(accounts, key = { it.id }) { acc ->
-                val r = AdminRole.safeFrom(acc.role)
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Ad, e-poçt və ya UID axtar...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = filterRole == null,
+                        onClick = { filterRole = null },
+                        label = { Text("Hamısı (${accounts.size})") }
+                    )
+                }
+                items(AdminRole.assignableRoles) { r ->
+                    FilterChip(
+                        selected = filterRole == r,
+                        onClick = { filterRole = if (filterRole == r) null else r },
+                        label = { Text(r.az) }
+                    )
+                }
+            }
+        }
+        item { SectionHeader("Heyət hesabları (${filtered.size})") }
+        when (staffState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(staffState.message) }
+            is UiState.Success -> if (filtered.isEmpty()) {
+                item { RxEmptyState(Icons.Filled.AdminPanelSettings, "Heyət hesabı tapılmadı", "Yeni rol təyin etmək üçün Firebase UID əlavə edin.") }
+            } else {
+                items(filtered, key = { it.id }) { acc ->
+                    val r = AdminRole.safeFrom(acc.role)
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(acc.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(acc.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${r.label(AppLanguage.AZ)} • UID: ${acc.userId.take(12)}…", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusPill(
-                                text = if (acc.activeAdmin) "Aktiv" else "Deaktiv",
-                                containerColor = if (acc.activeAdmin) StatusEmerald.copy(alpha = 0.16f) else StatusRose.copy(alpha = 0.16f),
-                                contentColor = if (acc.activeAdmin) StatusEmerald else StatusRose
-                            )
-                            IconButton(onClick = {
-                                isEditingExisting = true
-                                editingAccount = acc
-                            }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Düzəliş")
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(acc.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(acc.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${r.label(AppLanguage.AZ)} • UID: ${acc.userId.take(12)}…", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusPill(
+                                    text = if (acc.activeAdmin) "Aktiv" else "Deaktiv",
+                                    containerColor = if (acc.activeAdmin) StatusEmerald.copy(alpha = 0.16f) else StatusRose.copy(alpha = 0.16f),
+                                    contentColor = if (acc.activeAdmin) StatusEmerald else StatusRose
+                                )
+                                IconButton(onClick = {
+                                    isEditingExisting = true
+                                    editingAccount = acc
+                                }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Düzəliş")
+                                }
                             }
                         }
                     }
@@ -188,6 +234,20 @@ fun AdminAuditTab(
 ) {
     val auditLogs = (auditState as? UiState.Success)?.data.orEmpty()
     val accessLogs = (accessState as? UiState.Success)?.data.orEmpty()
+    var query by remember { mutableStateOf("") }
+
+    val filteredAccess = remember(accessLogs, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) accessLogs else accessLogs.filter {
+            it.email.lowercase().contains(q) || it.role.lowercase().contains(q) || it.outcome.lowercase().contains(q)
+        }
+    }
+    val filteredAudit = remember(auditLogs, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) auditLogs else auditLogs.filter {
+            it.actorEmail.lowercase().contains(q) || it.action.lowercase().contains(q) || it.summary.lowercase().contains(q) || it.targetCollection.lowercase().contains(q)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -196,54 +256,72 @@ fun AdminAuditTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { SectionHeader("Giriş və icazəsiz cəhd jurnalı (${accessLogs.size})") }
-        if (accessLogs.isEmpty()) {
-            item { RxEmptyState(Icons.Filled.Security, "Giriş qeydi yoxdur", "Admin girişləri və icazəsiz cəhdlər burada izlənir.") }
-        } else {
-            items(accessLogs.take(25), key = { it.id }) { a ->
-                val color = when (a.outcome) {
-                    "AUTHORIZED" -> StatusEmerald
-                    "SESSION_TIMEOUT" -> StatusAmber
-                    else -> StatusRose
-                }
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, if (a.outcome == "DENIED_UNAUTHORIZED") StatusRose.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("E-poçt, əməliyyat və ya kolleksiya axtar...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item { SectionHeader("Giriş və icazəsiz cəhd jurnalı (${filteredAccess.size})") }
+        when (accessState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(accessState.message) }
+            is UiState.Success -> if (filteredAccess.isEmpty()) {
+                item { RxEmptyState(Icons.Filled.Security, "Giriş qeydi yoxdur", "Admin girişləri və icazəsiz cəhdlər burada izlənir.") }
+            } else {
+                items(filteredAccess.take(25), key = { it.id }) { a ->
+                    val color = when (a.outcome) {
+                        "AUTHORIZED" -> StatusEmerald
+                        "SESSION_TIMEOUT" -> StatusAmber
+                        else -> StatusRose
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, if (a.outcome == "DENIED_UNAUTHORIZED") StatusRose.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${a.email} (${a.role})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            Text(a.deviceInfo.ifBlank { a.userId.take(16) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${a.email} (${a.role})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(a.deviceInfo.ifBlank { a.userId.take(16) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            StatusPill(a.outcome, color.copy(alpha = 0.16f), color)
                         }
-                        StatusPill(a.outcome, color.copy(alpha = 0.16f), color)
                     }
                 }
             }
         }
 
-        item { SectionHeader("Dəyişməz Audit Jurnalı (${auditLogs.size})") }
-        if (auditLogs.isEmpty()) {
-            item { RxEmptyState(Icons.Filled.History, "Audit qeydi yoxdur", "Bütün dəyişikliklər burada qeydə alınır.") }
-        } else {
-            items(auditLogs.take(50), key = { it.id }) { e ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(e.action, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                            Text(e.actorRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        item { SectionHeader("Dəyişməz Audit Jurnalı (${filteredAudit.size})") }
+        when (auditState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(auditState.message) }
+            is UiState.Success -> if (filteredAudit.isEmpty()) {
+                item { RxEmptyState(Icons.Filled.History, "Audit qeydi yoxdur", "Bütün dəyişikliklər burada qeydə alınır.") }
+            } else {
+                items(filteredAudit.take(50), key = { it.id }) { e ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(e.action, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Text(e.actorRole, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(e.summary, style = MaterialTheme.typography.bodyMedium)
+                            Text("${e.actorEmail} • ${e.targetCollection}/${e.targetId.take(12)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(e.summary, style = MaterialTheme.typography.bodyMedium)
-                        Text("${e.actorEmail} • ${e.targetCollection}/${e.targetId.take(12)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

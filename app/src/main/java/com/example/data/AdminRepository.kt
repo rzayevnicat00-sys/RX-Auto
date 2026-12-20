@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.net.Uri
 import android.os.Build
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
@@ -12,6 +13,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -23,7 +25,8 @@ import java.util.UUID
 
 class AdminRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Google authentication required.")
@@ -191,6 +194,32 @@ class AdminRepository(
         )
     }
 
+    fun observeBrands(): Flow<List<Brand>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("brands")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Brand::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.name }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "brands")
+        )
+    }
+
+    fun observeBranches(): Flow<List<Branch>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("branches")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Branch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.activeBranch }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "branches")
+        )
+    }
+
     fun observeServiceOfferings(): Flow<List<EditableServiceOffering>> = flow {
         val uid = requireUid()
         emitAll(
@@ -227,6 +256,16 @@ class AdminRepository(
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .logAndRethrow(uid, OperationType.LIST, "notifications")
+        )
+    }
+
+    fun observeSystemSettings(): Flow<SystemSettings?> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("systemSettings").document("global")
+                .snapshots()
+                .map { it.toObject(SystemSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .logAndRethrow(uid, OperationType.GET, "systemSettings/global")
         )
     }
 
@@ -308,6 +347,25 @@ class AdminRepository(
         )
     }
 
+    suspend fun uploadProductImage(uri: Uri, skuHint: String): Result<String> =
+        uploadStorageImage(uri, "products", skuHint)
+
+    suspend fun uploadStorageImage(uri: Uri, folder: String, nameHint: String): Result<String> = try {
+        requireUid()
+        val safeFolder = folder.trim().lowercase().takeIf { it in listOf("products", "brands", "campaigns") } ?: "products"
+        val safeHint = nameHint.trim().uppercase().replace(Regex("[^A-Z0-9_\\-]"), "").ifEmpty { "ITEM" }.take(32)
+        val path = "$safeFolder/${safeHint}_${UUID.randomUUID().toString().take(8)}.jpg"
+        val ref = storage.reference.child(path)
+        ref.putFile(uri).await()
+        val downloadUrl = ref.downloadUrl.await().toString()
+        require(downloadUrl.startsWith("https://")) { "Təhlükəsiz HTTPS linki alınmadı" }
+        Result.success(downloadUrl)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(Exception("Şəkil yükləmə xətası: ${e.localizedMessage ?: "Firebase Storage qaydalarını yoxlayın"}", e))
+    }
+
     // --- Product & Inventory Mutations ---
     suspend fun saveProduct(role: AdminRole, product: Product): Result<Unit> {
         val isNew = product.id.isBlank()
@@ -322,6 +380,10 @@ class AdminRepository(
             require(product.name.trim().length >= 2) { "Məhsul adı ən azı 2 simvol olmalıdır" }
             require(product.brand.trim().isNotEmpty()) { "Marka daxil edilməlidir" }
             require(safeSku.length >= 2) { "SKU ən azı 2 simvol olmalıdır" }
+            val cleanImgUrl = product.imageUrl.trim()
+            require(cleanImgUrl.isEmpty() || cleanImgUrl.startsWith("https://")) {
+                "Şəkil linki yalnız təhlükəsiz HTTPS ünvanı ola bilər (Base64 qadağandır)"
+            }
             val price = product.priceAzn.coerceIn(0.0, 50000.0)
             val discount = product.discountAzn.coerceIn(0.0, price)
             val stock = product.stockQty.coerceIn(0L, 100000L)
@@ -343,6 +405,8 @@ class AdminRepository(
                 "apiSpec" to product.apiSpec.trim().take(60),
                 "recommendedLiters" to product.recommendedLiters.coerceIn(0.0, 50.0),
                 "imageKey" to (if (product.imageKey == "filter") "filter" else "oil"),
+                "imageUrl" to cleanImgUrl.take(1024),
+                "compatibleVehicles" to product.compatibleVehicles.trim().take(400),
                 "description" to product.description.trim().ifEmpty { product.name.trim() }.take(1200),
                 "warrantyInfo" to product.warrantyInfo.trim().take(240),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -456,28 +520,166 @@ class AdminRepository(
         }
     }
 
-    suspend fun saveCategory(role: AdminRole, code: String, nameAz: String, nameEn: String, nameRu: String): Result<Unit> {
+    suspend fun saveCategory(
+        role: AdminRole,
+        code: String,
+        nameAz: String,
+        nameEn: String,
+        nameRu: String,
+        existingId: String = "",
+        activeCategory: Boolean = true,
+        parentCode: String = ""
+    ): Result<Unit> {
         val cleanCode = code.trim().uppercase().replace(Regex("[^A-Z0-9_]"), "_")
-        val docRef = db.collection("categories").document("cat_${cleanCode.lowercase()}")
+        val isNew = existingId.isBlank()
+        val docRef = if (isNew) {
+            db.collection("categories").document("cat_${cleanCode.lowercase()}")
+        } else {
+            db.collection("categories").document(existingId)
+        }
         return try {
             requireUid()
             require(cleanCode.length >= 2 && nameAz.trim().length >= 2) { "Kateqoriya kodu və adı tələb olunur" }
-            val payload = mapOf(
+            val cleanParent = parentCode.trim().uppercase().replace(Regex("[^A-Z0-9_]"), "_")
+            val payload = mutableMapOf<String, Any>(
                 "code" to cleanCode.take(48),
                 "nameAz" to nameAz.trim().take(80),
                 "nameEn" to nameEn.trim().ifEmpty { nameAz.trim() }.take(80),
                 "nameRu" to nameRu.trim().ifEmpty { nameAz.trim() }.take(80),
-                "activeCategory" to true,
-                "createdAt" to FieldValue.serverTimestamp(),
+                "parentCode" to cleanParent.take(48),
+                "activeCategory" to activeCategory,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
-            appendAuditLog(role, "CREATE_CATEGORY", "categories", docRef.id, "$cleanCode - $nameAz")
+            if (isNew) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+                appendAuditLog(role, "CREATE_CATEGORY", "categories", docRef.id, "$cleanCode - $nameAz")
+            } else {
+                docRef.update(payload).await()
+                appendAuditLog(role, "UPDATE_CATEGORY", "categories", docRef.id, "$cleanCode - $nameAz")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCategory(role: AdminRole, category: CustomCategory): Result<Unit> {
+        val docRef = db.collection("categories").document(category.id)
+        return try {
+            requireUid()
+            docRef.delete().await()
+            appendAuditLog(role, "DELETE_CATEGORY", "categories", category.id, "${category.code} - ${category.nameAz}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Brands CRUD ---
+    suspend fun saveBrand(role: AdminRole, brand: Brand): Result<Unit> {
+        val isNew = brand.id.isBlank()
+        val slug = brand.name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "brand" }
+        val docRef = if (isNew) db.collection("brands").document("brd_$slug") else db.collection("brands").document(brand.id)
+        return try {
+            requireUid()
+            require(brand.name.trim().isNotEmpty()) { "Brend adı tələb olunur" }
+            val cleanLogo = brand.logoUrl.trim()
+            require(cleanLogo.isEmpty() || cleanLogo.startsWith("https://")) { "Loqo URL yalnız HTTPS ola bilər (Base64 qadağandır)" }
+            val payload = mutableMapOf<String, Any>(
+                "name" to brand.name.trim().take(80),
+                "country" to brand.country.trim().take(80),
+                "logoUrl" to cleanLogo.take(1024),
+                "activeBrand" to brand.activeBrand,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isNew) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+                appendAuditLog(role, "CREATE_BRAND", "brands", docRef.id, brand.name)
+            } else {
+                docRef.update(payload).await()
+                appendAuditLog(role, "UPDATE_BRAND", "brands", docRef.id, brand.name)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBrand(role: AdminRole, brand: Brand): Result<Unit> {
+        val docRef = db.collection("brands").document(brand.id)
+        return try {
+            requireUid()
+            docRef.delete().await()
+            appendAuditLog(role, "DELETE_BRAND", "brands", brand.id, brand.name)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Branches CRUD (single branch active now, multi-branch ready) ---
+    suspend fun saveBranch(role: AdminRole, branch: Branch): Result<Unit> {
+        val isNew = branch.id.isBlank()
+        val docRef = if (isNew) db.collection("branches").document() else db.collection("branches").document(branch.id)
+        return try {
+            requireUid()
+            require(branch.name.trim().length >= 2) { "Filial adı ən azı 2 simvol olmalıdır" }
+            require(branch.city.trim().length >= 2 && branch.address.trim().length >= 4) { "Şəhər və ünvan daxil edilməlidir" }
+            require(branch.phone.trim().length >= 5) { "Telefon nömrəsi daxil edilməlidir" }
+            val payload = mutableMapOf<String, Any>(
+                "name" to branch.name.trim().take(120),
+                "city" to branch.city.trim().take(80),
+                "address" to branch.address.trim().take(240),
+                "phone" to branch.phone.trim().take(40),
+                "workingHours" to branch.workingHours.trim().ifEmpty { "09:00 – 20:00" }.take(120),
+                "pickupInstructions" to branch.pickupInstructions.trim().ifEmpty { "Sifariş nömrənizi təhvil masasına təqdim edin." }.take(400),
+                "serviceBayCount" to branch.serviceBayCount.coerceIn(1L, 50L),
+                "activeBranch" to branch.activeBranch,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (branch.whatsapp.isNotBlank()) payload["whatsapp"] = branch.whatsapp.trim().take(40)
+            if (isNew) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+                appendAuditLog(role, "CREATE_BRANCH", "branches", docRef.id, branch.name)
+            } else {
+                docRef.update(payload).await()
+                appendAuditLog(role, "UPDATE_BRANCH", "branches", docRef.id, branch.name)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isNew) OperationType.CREATE else OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBranch(role: AdminRole, branch: Branch): Result<Unit> {
+        val docRef = db.collection("branches").document(branch.id)
+        return try {
+            requireUid()
+            docRef.delete().await()
+            appendAuditLog(role, "DELETE_BRANCH", "branches", branch.id, branch.name)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
             Result.failure(e)
         }
     }
@@ -490,14 +692,81 @@ class AdminRepository(
         DefaultCatalogSeed.starterProducts().forEach { (id, map) ->
             batch.set(db.collection("products").document(id), map)
         }
+        ProductCategory.entries.forEach { cat ->
+            batch.set(
+                db.collection("categories").document("cat_${cat.name.lowercase()}"),
+                mapOf(
+                    "code" to cat.name,
+                    "nameAz" to cat.az,
+                    "nameEn" to cat.en,
+                    "nameRu" to cat.ru,
+                    "activeCategory" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        listOf("Mobil 1", "Castrol", "Shell", "Liqui Moly", "Motul", "MANN-FILTER", "MAHLE", "FEBI", "ATE").forEach { bName ->
+            val slug = bName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+            batch.set(
+                db.collection("brands").document("brd_$slug"),
+                mapOf(
+                    "name" to bName,
+                    "country" to "",
+                    "logoUrl" to "",
+                    "activeBrand" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        DefaultServiceOfferings.forEach { s ->
+            batch.set(
+                db.collection("serviceOfferings").document(s.id),
+                mapOf(
+                    "category" to s.category,
+                    "titleAz" to s.titleAz,
+                    "titleEn" to s.titleEn,
+                    "titleRu" to s.titleRu,
+                    "durationMinutes" to s.durationMinutes,
+                    "priceAzn" to s.priceAzn,
+                    "activeService" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
         batch.commit().await()
-        appendAuditLog(role, "INIT_CATALOG", "products", "batch", "Başlanğıc filial və məhsul kataloqu yaradıldı")
+        appendAuditLog(role, "INIT_CATALOG", "products", "batch", "Filial, kateqoriya, brend, məhsul və servis kataloqu başladıldı")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.WRITE, "products/branches")
         Result.failure(e)
+    }
+
+    suspend fun updateOrderPaymentStatus(role: AdminRole, order: Order, paymentStatus: String): Result<Unit> {
+        val docRef = db.collection("orders").document(order.id)
+        return try {
+            requireUid()
+            require(paymentStatus in listOf("PENDING_AT_BRANCH", "PAID_VERIFIED", "REFUNDED", "SETUP_REQUIRED")) {
+                "Etibarsız ödəniş statusu"
+            }
+            docRef.update(
+                mapOf(
+                    "paymentStatus" to paymentStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            appendAuditLog(role, "PAYMENT_$paymentStatus", "orders", order.id, "${order.orderNumber}: ödəniş -> $paymentStatus")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
     }
 
     // --- Orders ---
@@ -552,7 +821,9 @@ class AdminRepository(
         oilQuantityLiters: Double,
         replacedFilters: String,
         technicianNotes: String,
-        issueReceipt: Boolean
+        issueReceipt: Boolean,
+        assignedStaffUid: String = booking.assignedStaffUid,
+        assignedStaffName: String = booking.assignedStaffName
     ): Result<Unit> {
         val bookingRef = db.collection("serviceBookings").document(booking.id)
         return try {
@@ -565,6 +836,8 @@ class AdminRepository(
                 "oilQuantityLiters" to oilQuantityLiters.coerceIn(0.0, 50.0),
                 "replacedFilters" to replacedFilters.trim().take(240),
                 "technicianNotes" to technicianNotes.trim().take(800),
+                "assignedStaffUid" to assignedStaffUid.trim().take(128),
+                "assignedStaffName" to assignedStaffName.trim().take(120),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (issueReceipt && newStatus == BookingStatus.COMPLETED) {
@@ -617,7 +890,14 @@ class AdminRepository(
         }
     }
 
-    suspend fun updateServiceRequest(role: AdminRole, req: ServiceRequest, status: RequestStatus, staffNote: String): Result<Unit> {
+    suspend fun updateServiceRequest(
+        role: AdminRole,
+        req: ServiceRequest,
+        status: RequestStatus,
+        staffNote: String,
+        assignedStaffUid: String = req.assignedStaffUid,
+        assignedStaffName: String = req.assignedStaffName
+    ): Result<Unit> {
         val docRef = db.collection("serviceRequests").document(req.id)
         return try {
             requireUid()
@@ -625,6 +905,8 @@ class AdminRepository(
                 mapOf(
                     "status" to status.name,
                     "staffNote" to staffNote.trim().take(500),
+                    "assignedStaffUid" to assignedStaffUid.trim().take(128),
+                    "assignedStaffName" to assignedStaffName.trim().take(120),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -719,6 +1001,8 @@ class AdminRepository(
         return try {
             requireUid()
             require(campaign.title.trim().length >= 2) { "Kampaniya başlığı daxil edilməlidir" }
+            val cleanImg = campaign.imageUrl.trim()
+            require(cleanImg.isEmpty() || cleanImg.startsWith("https://")) { "Banner şəkli yalnız HTTPS URL ola bilər" }
             val payload = mutableMapOf<String, Any>(
                 "title" to campaign.title.trim().take(120),
                 "description" to campaign.description.trim().ifEmpty { campaign.title.trim() }.take(500),
@@ -726,6 +1010,7 @@ class AdminRepository(
                 "startDate" to campaign.startDate.trim().ifEmpty { "2026-12-20" }.take(32),
                 "endDate" to campaign.endDate.trim().ifEmpty { "2027-01-31" }.take(32),
                 "bannerText" to campaign.bannerText.trim().take(180),
+                "imageUrl" to cleanImg.take(1024),
                 "activeCampaign" to campaign.activeCampaign,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -811,6 +1096,74 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCampaign(role: AdminRole, campaign: Campaign): Result<Unit> {
+        val docRef = db.collection("campaigns").document(campaign.id)
+        return try {
+            requireUid()
+            docRef.delete().await()
+            appendAuditLog(role, "DELETE_CAMPAIGN", "campaigns", campaign.id, campaign.title)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCoupon(role: AdminRole, coupon: Coupon): Result<Unit> {
+        val docRef = db.collection("coupons").document(coupon.id)
+        return try {
+            requireUid()
+            docRef.delete().await()
+            appendAuditLog(role, "DELETE_COUPON", "coupons", coupon.id, coupon.code)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSystemSettings(role: AdminRole, settings: SystemSettings): Result<Unit> {
+        val docRef = db.collection("systemSettings").document("global")
+        return try {
+            requireUid()
+            check(role.canManageSettings) { "Yalnız Administrator sistem parametrlərini dəyişə bilər" }
+            require(settings.businessName.trim().length >= 2) { "Biznes adı ən azı 2 simvol olmalıdır" }
+            val snap = docRef.get().await()
+            val payload = mutableMapOf<String, Any>(
+                "businessName" to settings.businessName.trim().take(120),
+                "supportEmail" to settings.supportEmail.trim().take(180),
+                "supportPhone" to settings.supportPhone.trim().take(40),
+                "whatsappNumber" to settings.whatsappNumber.trim().take(40),
+                "currencyLabel" to settings.currencyLabel.trim().ifEmpty { "AZN" }.take(16),
+                "bonusEarnPercent" to settings.bonusEarnPercent.coerceIn(0.0, 50.0),
+                "minOrderForBonusAzn" to settings.minOrderForBonusAzn.coerceIn(0.0, 10000.0),
+                "maintenanceMode" to settings.maintenanceMode,
+                "branchPickupNotice" to settings.branchPickupNotice.trim().take(400),
+                "announcementBannerText" to settings.announcementBannerText.trim().take(240),
+                "paymentOnlineEnabled" to settings.paymentOnlineEnabled,
+                "updatedByEmail" to actorEmail().take(180),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!snap.exists()) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
+            }
+            appendAuditLog(role, "UPDATE_SYSTEM_SETTINGS", "systemSettings", "global", settings.businessName)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
             Result.failure(e)
         }
     }

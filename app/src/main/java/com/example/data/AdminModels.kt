@@ -10,23 +10,29 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class AdminRole(val az: String, val en: String, val ru: String) {
     NONE("Müştəri", "Customer", "Клиент"),
     SUPER_ADMIN("Super Admin", "Super Admin", "Супер Админ"),
-    ADMIN("Admin", "Admin", "Админ"),
+    ADMIN("Administrator", "Administrator", "Администратор"),
+    BRANCH_MANAGER("Filial Meneceri", "Branch Manager", "Менеджер филиала"),
     MANAGER("Menecer", "Manager", "Менеджер"),
-    WAREHOUSE("Anbar əməkdaşı", "Warehouse Staff", "Кладовщик"),
-    SERVICE_MANAGER("Servis meneceri", "Service Manager", "Сервис-менеджер");
+    SALES_STAFF("Satış Əməkdaşı", "Sales Staff", "Сотрудник продаж"),
+    WAREHOUSE("Anbar Əməkdaşı", "Warehouse Staff", "Кладовщик"),
+    SERVICE_MANAGER("Servis Meneceri", "Service Manager", "Сервис-менеджер"),
+    TECHNICIAN("Texniki Usta", "Technician", "Технический мастер"),
+    SUPPORT_STAFF("Müştəri Dəstəyi", "Customer Support", "Поддержка клиентов");
 
     val isStaff: Boolean get() = this != NONE
     val isSuperAdmin: Boolean get() = this == SUPER_ADMIN
     val canManageStaff: Boolean get() = this == SUPER_ADMIN
     val canViewAudit: Boolean get() = this == SUPER_ADMIN || this == ADMIN
+    val canManageSettings: Boolean get() = this == SUPER_ADMIN || this == ADMIN
     val canViewDashboard: Boolean get() = this != NONE
-    val canManageProducts: Boolean get() = this == SUPER_ADMIN || this == ADMIN || this == WAREHOUSE
-    val canManageOrders: Boolean get() = this == SUPER_ADMIN || this == ADMIN || this == MANAGER
-    val canManageService: Boolean get() = this == SUPER_ADMIN || this == ADMIN || this == SERVICE_MANAGER
-    val canManageCustomers: Boolean get() = this == SUPER_ADMIN || this == ADMIN || this == MANAGER
-    val canManageCampaigns: Boolean get() = this == SUPER_ADMIN || this == ADMIN || this == MANAGER
+    val canManageProducts: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, WAREHOUSE)
+    val canManageOrders: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, MANAGER, SALES_STAFF)
+    val canManageService: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, SERVICE_MANAGER, TECHNICIAN)
+    val canManageCustomers: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, MANAGER, SALES_STAFF, SUPPORT_STAFF)
+    val canManageCampaigns: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, MANAGER)
+    val canManageTickets: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, MANAGER, SUPPORT_STAFF)
     val canSendNotifications: Boolean get() = this != NONE
-    val canViewReports: Boolean get() = this == SUPER_ADMIN || this == ADMIN || this == MANAGER
+    val canViewReports: Boolean get() = this in setOf(SUPER_ADMIN, ADMIN, BRANCH_MANAGER, MANAGER)
 
     fun label(lang: AppLanguage): String = when (lang) {
         AppLanguage.AZ -> az
@@ -38,7 +44,9 @@ enum class AdminRole(val az: String, val en: String, val ru: String) {
         fun safeFrom(raw: String?): AdminRole =
             entries.firstOrNull { it.name == raw } ?: NONE
 
-        val assignableRoles: List<AdminRole> = listOf(SUPER_ADMIN, ADMIN, MANAGER, WAREHOUSE, SERVICE_MANAGER)
+        val assignableRoles: List<AdminRole> = listOf(
+            SUPER_ADMIN, ADMIN, BRANCH_MANAGER, SALES_STAFF, WAREHOUSE, SERVICE_MANAGER, TECHNICIAN, SUPPORT_STAFF, MANAGER
+        )
     }
 }
 
@@ -107,7 +115,20 @@ data class CustomCategory(
     val nameAz: String = "",
     val nameEn: String = "",
     val nameRu: String = "",
+    val parentCode: String = "",
     val activeCategory: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Brand(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val country: String = "",
+    val logoUrl: String = "",
+    val activeBrand: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -137,7 +158,28 @@ data class Campaign(
     val startDate: String = "",
     val endDate: String = "",
     val bannerText: String = "",
+    val imageUrl: String = "",
     val activeCampaign: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SystemSettings(
+    @DocumentId val id: String = "global",
+    val businessName: String = "RX Auto",
+    val supportEmail: String = "",
+    val supportPhone: String = "",
+    val whatsappNumber: String = "",
+    val currencyLabel: String = "AZN",
+    val bonusEarnPercent: Double = 3.0,
+    val minOrderForBonusAzn: Double = 0.0,
+    val maintenanceMode: Boolean = false,
+    val branchPickupNotice: String = "",
+    val announcementBannerText: String = "",
+    val paymentOnlineEnabled: Boolean = false,
+    val updatedByEmail: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

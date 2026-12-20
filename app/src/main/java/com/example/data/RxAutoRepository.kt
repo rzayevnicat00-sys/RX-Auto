@@ -70,7 +70,12 @@ class RxAutoRepository(
 
     suspend fun checkIsAdmin(uid: String): Boolean = resolveStaffRole(uid).isStaff
 
-    suspend fun ensureUserProfile(preferredLangCode: String = "AZ"): Result<Unit> {
+    suspend fun ensureUserProfile(
+        preferredLangCode: String = "AZ",
+        pendingName: String = "",
+        pendingPhone: String = "",
+        pendingTermsAccepted: Boolean = false
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
@@ -78,22 +83,34 @@ class RxAutoRepository(
             val snap = ref.get().await()
             if (!snap.exists()) {
                 val user = auth.currentUser
-                val name = user?.displayName?.trim().takeUnless { it.isNullOrBlank() } ?: "RX Auto Müştəri"
+                val name = pendingName.trim().takeUnless { it.isBlank() }
+                    ?: user?.displayName?.trim().takeUnless { it.isNullOrBlank() }
+                    ?: "RX Auto Müştəri"
+                val phone = pendingPhone.trim().takeUnless { it.isBlank() }
+                    ?: user?.phoneNumber?.take(40)
+                    ?: ""
                 val email = user?.email?.trim().takeUnless { it.isNullOrBlank() } ?: "user@rxauto.az"
                 val payload = mapOf(
                     "userId" to uid,
                     "fullName" to name.take(120),
-                    "phone" to (user?.phoneNumber?.take(40) ?: ""),
+                    "phone" to phone.take(40),
                     "email" to email.take(180),
                     "role" to "CUSTOMER",
                     "membershipTier" to "STANDARD",
                     "bonusBalance" to 0.0,
                     "preferredLanguage" to preferredLangCode.take(2),
                     "notificationsEnabled" to true,
+                    "termsAccepted" to pendingTermsAccepted,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 ref.set(payload).await()
+            } else if (pendingName.isNotBlank() || pendingPhone.isNotBlank() || pendingTermsAccepted) {
+                val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                if (pendingName.isNotBlank()) updates["fullName"] = pendingName.trim().take(120)
+                if (pendingPhone.isNotBlank()) updates["phone"] = pendingPhone.trim().take(40)
+                if (pendingTermsAccepted) updates["termsAccepted"] = true
+                ref.update(updates).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -102,6 +119,17 @@ class RxAutoRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    fun observeSystemSettings(): Flow<SystemSettings?> = flow {
+        val uid = requireUserId()
+        val path = "systemSettings/global"
+        emitAll(
+            db.collection("systemSettings").document("global")
+                .snapshots()
+                .map { it.toObject(SystemSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .logAndRethrow(uid, OperationType.GET, path)
+        )
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
@@ -305,6 +333,34 @@ class RxAutoRepository(
                 .snapshots()
                 .map { it.toObjects(Coupon::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .logAndRethrow(uid, OperationType.LIST, "coupons")
+        )
+    }
+
+    fun observeCategories(): Flow<List<CustomCategory>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("categories")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CustomCategory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.activeCategory }
+                        .sortedBy { it.nameAz }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "categories")
+        )
+    }
+
+    fun observeBrands(): Flow<List<Brand>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("brands")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Brand::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.activeBrand }
+                        .sortedBy { it.name }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "brands")
         )
     }
 

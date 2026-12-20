@@ -24,7 +24,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.RxStrings
 import com.example.data.CompatibilityLevel
@@ -300,12 +303,21 @@ fun ProductCard(
                     .height(126.dp)
                     .clip(MaterialTheme.shapes.medium)
             ) {
-                Image(
-                    painter = painterResource(imageRes),
-                    contentDescription = product.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(126.dp)
-                )
+                if (product.imageUrl.startsWith("https://")) {
+                    AsyncImage(
+                        model = product.imageUrl,
+                        contentDescription = product.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(126.dp)
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(imageRes),
+                        contentDescription = product.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(126.dp)
+                    )
+                }
                 if (product.viscosity.isNotBlank()) {
                     StatusPill(
                         text = product.viscosity,
@@ -399,3 +411,47 @@ fun ProductCard(
         }
     }
 }
+
+@Composable
+fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Sil",
+    dismissLabel: String = "Ləğv et",
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = title,
+                tint = StatusRose
+            )
+        },
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StatusRose,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("confirm_delete_button")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_delete_button")
+            ) {
+                Text(dismissLabel)
+            }
+        }
+    )
+}
+

@@ -1,5 +1,9 @@
 package com.example.ui.admin
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
@@ -46,16 +51,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.core.UiState
 import com.example.data.AdminRole
+import com.example.data.Brand
 import com.example.data.CustomCategory
 import com.example.data.Product
 import com.example.data.ProductCategory
 import com.example.data.StockMovement
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.RxEmptyState
+import com.example.ui.components.RxErrorCard
+import com.example.ui.components.RxLoadingBox
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatAzn
@@ -69,23 +81,27 @@ fun AdminProductsTab(
     role: AdminRole,
     productsState: UiState<List<Product>>,
     categoriesState: UiState<List<CustomCategory>>,
+    brandsState: UiState<List<Brand>>,
     isBusy: Boolean,
+    onUploadImage: (Uri, String, (String) -> Unit) -> Unit,
     onSaveProduct: (Product, () -> Unit) -> Unit,
     onSetActive: (Product, Boolean) -> Unit,
     onDeleteProduct: (Product) -> Unit,
-    onSaveCategory: (String, String, String, String, () -> Unit) -> Unit
+    onSaveCategory: (String, String, String, String, String, () -> Unit) -> Unit
 ) {
     val products = (productsState as? UiState.Success)?.data.orEmpty()
     val customCats = (categoriesState as? UiState.Success)?.data.orEmpty()
+    val brandList = (brandsState as? UiState.Success)?.data.orEmpty()
     var query by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(true) }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
+    var deletingProduct by remember { mutableStateOf<Product?>(null) }
     var showCategorySheet by remember { mutableStateOf(false) }
 
     val filtered = remember(products, query, showArchived) {
         products.filter { p ->
             val q = query.trim().lowercase()
-            val matchQ = q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) || p.sku.lowercase().contains(q) || p.viscosity.lowercase().contains(q)
+            val matchQ = q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) || p.sku.lowercase().contains(q) || p.viscosity.lowercase().contains(q) || p.compatibleVehicles.lowercase().contains(q)
             val matchActive = showArchived || p.activeProduct
             matchQ && matchActive
         }
@@ -141,16 +157,19 @@ fun AdminProductsTab(
             }
         }
 
-        if (filtered.isEmpty()) {
-            item {
-                RxEmptyState(
-                    icon = Icons.Filled.Inventory2,
-                    title = "Məhsul tapılmadı",
-                    description = "Yeni məhsul əlavə edin və ya axtarış sözünü dəyişin."
-                )
-            }
-        } else {
-            items(filtered, key = { it.id }) { prod ->
+        when (productsState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(productsState.message) }
+            is UiState.Success -> if (filtered.isEmpty()) {
+                item {
+                    RxEmptyState(
+                        icon = Icons.Filled.Inventory2,
+                        title = "Məhsul tapılmadı",
+                        description = "Yeni məhsul əlavə edin və ya axtarış sözünü dəyişin."
+                    )
+                }
+            } else {
+                items(filtered, key = { it.id }) { prod ->
                 val low = prod.stockQty <= prod.lowStockThreshold
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -191,13 +210,14 @@ fun AdminProductsTab(
                                     )
                                 }
                                 if (role.canViewAudit) {
-                                    IconButton(onClick = { onDeleteProduct(prod) }) {
+                                    IconButton(onClick = { deletingProduct = prod }) {
                                         Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = StatusRose)
                                     }
                                 }
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -209,9 +229,24 @@ fun AdminProductsTab(
         ProductEditorSheet(
             initial = target,
             customCategories = customCats,
+            brands = brandList,
             isBusy = isBusy,
+            onUploadImage = onUploadImage,
             onDismiss = { editingProduct = null },
             onSave = { updated -> onSaveProduct(updated) { editingProduct = null } }
+        )
+    }
+
+    val pendingDelete = deletingProduct
+    if (pendingDelete != null) {
+        ConfirmDeleteDialog(
+            title = "Məhsulu sil?",
+            message = "\"${pendingDelete.brand} ${pendingDelete.name}\" məhsulunu kataloqdan birdəfəlik silmək istədiyinizə əminsiniz?",
+            onConfirm = {
+                onDeleteProduct(pendingDelete)
+                deletingProduct = null
+            },
+            onDismiss = { deletingProduct = null }
         )
     }
 
@@ -220,6 +255,7 @@ fun AdminProductsTab(
         var nameAz by remember { mutableStateOf("") }
         var nameEn by remember { mutableStateOf("") }
         var nameRu by remember { mutableStateOf("") }
+        var parentCode by remember { mutableStateOf("") }
         ModalBottomSheet(onDismissRequest = { showCategorySheet = false }) {
             Column(
                 Modifier
@@ -233,8 +269,9 @@ fun AdminProductsTab(
                 OutlinedTextField(nameAz, { nameAz = it }, label = { Text("Ad (AZ)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(nameEn, { nameEn = it }, label = { Text("Ad (EN)") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(nameRu, { nameRu = it }, label = { Text("Ad (RU)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(parentCode, { parentCode = it.uppercase() }, label = { Text("Üst kateqoriya kodu (alt kateqoriya üçün)") }, modifier = Modifier.fillMaxWidth())
                 Button(
-                    onClick = { onSaveCategory(code, nameAz, nameEn, nameRu) { showCategorySheet = false } },
+                    onClick = { onSaveCategory(code, nameAz, nameEn, nameRu, parentCode) { showCategorySheet = false } },
                     enabled = !isBusy && code.trim().length >= 2 && nameAz.trim().length >= 2,
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) { Text("Yadda saxla") }
@@ -248,7 +285,9 @@ fun AdminProductsTab(
 private fun ProductEditorSheet(
     initial: Product,
     customCategories: List<CustomCategory>,
+    brands: List<Brand>,
     isBusy: Boolean,
+    onUploadImage: (Uri, String, (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
@@ -265,10 +304,21 @@ private fun ProductEditorSheet(
     var apiSpec by remember { mutableStateOf(initial.apiSpec) }
     var aceaSpec by remember { mutableStateOf(initial.aceaSpec) }
     var oem by remember { mutableStateOf(initial.oemApprovals) }
+    var compatibleVehicles by remember { mutableStateOf(initial.compatibleVehicles) }
     var desc by remember { mutableStateOf(initial.description) }
     var warranty by remember { mutableStateOf(initial.warrantyInfo) }
     var imageKey by remember { mutableStateOf(initial.imageKey) }
+    var imageUrl by remember { mutableStateOf(initial.imageUrl) }
     var activeProduct by remember { mutableStateOf(initial.activeProduct) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadImage(uri, sku.ifBlank { "PRODUCT" }) { url -> imageUrl = url }
+        }
+    }
+    val urlInvalid = imageUrl.isNotBlank() && !imageUrl.trim().startsWith("https://")
 
     val allCategoryCodes = remember(customCategories) {
         (ProductCategory.entries.map { it.name to it.az } + customCategories.map { it.code to it.nameAz }).distinctBy { it.first }
@@ -291,6 +341,13 @@ private fun ProductEditorSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(brand, { brand = it }, label = { Text("Marka") }, modifier = Modifier.weight(1f))
                 OutlinedTextField(sku, { sku = it.uppercase() }, label = { Text("SKU") }, modifier = Modifier.weight(1f))
+            }
+            if (brands.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(brands.filter { it.activeBrand }) { b ->
+                        FilterChip(selected = brand.equals(b.name, ignoreCase = true), onClick = { brand = b.name }, label = { Text(b.name) })
+                    }
+                }
             }
             Text("Kateqoriya", style = MaterialTheme.typography.labelMedium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -315,12 +372,48 @@ private fun ProductEditorSheet(
                 OutlinedTextField(aceaSpec, { aceaSpec = it }, label = { Text("ACEA standartı") }, modifier = Modifier.weight(1f))
             }
             OutlinedTextField(oem, { oem = it }, label = { Text("OEM təsdiqləri") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = compatibleVehicles,
+                onValueChange = { compatibleVehicles = it },
+                label = { Text("Uyğun avtomobillər (məs. Toyota Camry, BMW F30)") },
+                modifier = Modifier.fillMaxWidth()
+            )
             OutlinedTextField(warranty, { warranty = it }, label = { Text("Zəmanət məlumatı") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(desc, { desc = it }, label = { Text("Təsvir") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = imageKey == "oil", onClick = { imageKey = "oil" }, label = { Text("Yağ şəkli") })
-                FilterChip(selected = imageKey == "filter", onClick = { imageKey = "filter" }, label = { Text("Filtr şəkli") })
+
+            // Secure Image Upload via Android Photo Picker -> Firebase Storage (NO Base64!)
+            Text("Məhsul şəkli (Firebase Storage / HTTPS)", style = MaterialTheme.typography.labelMedium)
+            if (imageUrl.startsWith("https://")) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(150.dp).clip(MaterialTheme.shapes.medium)
+                )
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Şəkil yüklə")
+                }
+                FilterChip(selected = imageKey == "oil", onClick = { imageKey = "oil" }, label = { Text("Yağ") })
+                FilterChip(selected = imageKey == "filter", onClick = { imageKey = "filter" }, label = { Text("Filtr") })
+            }
+            OutlinedTextField(
+                value = imageUrl,
+                onValueChange = { imageUrl = it },
+                label = { Text("Şəkil HTTPS URL (Base64 qadağandır)") },
+                isError = urlInvalid,
+                supportingText = if (urlInvalid) { { Text("Yalnız təhlükəsiz https:// ünvanı qəbul edilir") } } else null,
+                modifier = Modifier.fillMaxWidth()
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Məhsul mağazada aktiv olsun", style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = activeProduct, onCheckedChange = { activeProduct = it })
@@ -344,14 +437,16 @@ private fun ProductEditorSheet(
                             apiSpec = apiSpec.trim(),
                             aceaSpec = aceaSpec.trim(),
                             oemApprovals = oem.trim(),
+                            compatibleVehicles = compatibleVehicles.trim(),
                             warrantyInfo = warranty.trim(),
                             description = desc.trim(),
                             imageKey = imageKey,
+                            imageUrl = imageUrl.trim(),
                             activeProduct = activeProduct
                         )
                     )
                 },
-                enabled = !isBusy && name.trim().length >= 2 && brand.isNotBlank() && sku.trim().length >= 2,
+                enabled = !isBusy && !urlInvalid && name.trim().length >= 2 && brand.isNotBlank() && sku.trim().length >= 2,
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) { Text("Yadda saxla") }
         }
@@ -378,8 +473,17 @@ fun AdminInventoryTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        when (productsState) {
+            is UiState.Loading -> item { RxLoadingBox() }
+            is UiState.Error -> item { RxErrorCard(productsState.message) }
+            is UiState.Success -> Unit
+        }
+        when (movementsState) {
+            is UiState.Error -> item { RxErrorCard(movementsState.message) }
+            else -> Unit
+        }
         item { SectionHeader("Az qalan ehtiyatlar (${lowStock.size})") }
-        if (lowStock.isEmpty()) {
+        if (productsState is UiState.Success && lowStock.isEmpty()) {
             item {
                 RxEmptyState(
                     icon = Icons.Filled.Inventory2,

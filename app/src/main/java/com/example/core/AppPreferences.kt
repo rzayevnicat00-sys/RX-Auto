@@ -3,10 +3,12 @@ package com.example.core
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class AppLanguage(val code: String, val label: String) {
@@ -31,11 +33,20 @@ enum class ThemeMode(val code: String) {
     }
 }
 
+data class PendingRegistration(
+    val fullName: String,
+    val phone: String,
+    val termsAccepted: Boolean
+)
+
 private val Context.rxDataStore: DataStore<Preferences> by preferencesDataStore(name = "rx_auto_prefs")
 
 class AppPreferences(private val context: Context) {
     private val keyLanguage = stringPreferencesKey("language_code")
     private val keyTheme = stringPreferencesKey("theme_mode")
+    private val keyPendingName = stringPreferencesKey("pending_reg_name")
+    private val keyPendingPhone = stringPreferencesKey("pending_reg_phone")
+    private val keyPendingTerms = booleanPreferencesKey("pending_reg_terms")
 
     val languageFlow: Flow<AppLanguage> = context.rxDataStore.data.map { prefs ->
         AppLanguage.fromCode(prefs[keyLanguage])
@@ -52,4 +63,27 @@ class AppPreferences(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.rxDataStore.edit { prefs -> prefs[keyTheme] = mode.code }
     }
+
+    suspend fun savePendingRegistration(fullName: String, phone: String, termsAccepted: Boolean) {
+        context.rxDataStore.edit { prefs ->
+            prefs[keyPendingName] = fullName.trim().take(120)
+            prefs[keyPendingPhone] = phone.trim().take(40)
+            prefs[keyPendingTerms] = termsAccepted
+        }
+    }
+
+    suspend fun consumePendingRegistration(): PendingRegistration? {
+        val prefs = context.rxDataStore.data.first()
+        val name = prefs[keyPendingName].orEmpty()
+        val phone = prefs[keyPendingPhone].orEmpty()
+        val terms = prefs[keyPendingTerms] ?: false
+        if (name.isBlank() && phone.isBlank() && !terms) return null
+        context.rxDataStore.edit {
+            it.remove(keyPendingName)
+            it.remove(keyPendingPhone)
+            it.remove(keyPendingTerms)
+        }
+        return PendingRegistration(fullName = name, phone = phone, termsAccepted = terms)
+    }
 }
+

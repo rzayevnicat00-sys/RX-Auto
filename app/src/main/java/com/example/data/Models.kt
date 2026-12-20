@@ -168,6 +168,7 @@ data class UserProfile(
     val bonusBalance: Double = 0.0,
     val preferredLanguage: String = "AZ",
     val notificationsEnabled: Boolean = true,
+    val termsAccepted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -229,6 +230,8 @@ data class Product(
     val apiSpec: String = "",
     val recommendedLiters: Double = 0.0,
     val imageKey: String = "oil",
+    val imageUrl: String = "",
+    val compatibleVehicles: String = "",
     val description: String = "",
     val warrantyInfo: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -300,6 +303,8 @@ data class ServiceBooking(
     val oilQuantityLiters: Double = 0.0,
     val replacedFilters: String = "",
     val technicianNotes: String = "",
+    val assignedStaffUid: String = "",
+    val assignedStaffName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -318,6 +323,8 @@ data class ServiceRequest(
     val preferredTime: String = "",
     val status: String = "SUBMITTED",
     val staffNote: String = "",
+    val assignedStaffUid: String = "",
+    val assignedStaffName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

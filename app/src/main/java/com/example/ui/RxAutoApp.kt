@@ -64,6 +64,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.core.AppLanguage
+import com.example.core.AppPreferences
 import com.example.core.RxStrings
 import com.example.core.ThemeMode
 import com.example.core.UiState
@@ -105,6 +106,8 @@ fun RxAutoApp(
     onLanguageSelected: (AppLanguage) -> Unit,
     onThemeSelected: (ThemeMode) -> Unit
 ) {
+    val context = LocalContext.current
+    val appPrefs = remember(context) { AppPreferences(context.applicationContext) }
     val vm: RxAutoViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -115,13 +118,13 @@ fun RxAutoApp(
                 RxAutoViewModel(
                     repository = RxAutoRepository(db),
                     currentUserId = currentUserId,
-                    initialLanguageCode = language.code
+                    initialLanguageCode = language.code,
+                    appPreferences = appPrefs
                 )
             }
         }
     )
 
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
@@ -136,6 +139,8 @@ fun RxAutoApp(
     val vehiclesState by vm.vehicles.collectAsStateWithLifecycle()
     val bonusState by vm.bonusLedger.collectAsStateWithLifecycle()
     val productsState by vm.products.collectAsStateWithLifecycle()
+    val categoriesState by vm.categories.collectAsStateWithLifecycle()
+    val brandsState by vm.brands.collectAsStateWithLifecycle()
     val branchesState by vm.branches.collectAsStateWithLifecycle()
     val couponsState by vm.coupons.collectAsStateWithLifecycle()
     val campaignsState by vm.campaigns.collectAsStateWithLifecycle()
@@ -146,6 +151,7 @@ fun RxAutoApp(
     val requestsState by vm.serviceRequests.collectAsStateWithLifecycle()
     val historyState by vm.serviceHistory.collectAsStateWithLifecycle()
     val ticketsState by vm.tickets.collectAsStateWithLifecycle()
+    val systemSettingsState by vm.systemSettings.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(RxTab.HOME) }
     var showCartSheet by remember { mutableStateOf(false) }
@@ -170,6 +176,9 @@ fun RxAutoApp(
             ServiceOffering(it.id, it.category, it.titleAz, it.titleEn, it.titleRu, it.durationMinutes, it.priceAzn)
         }
     }
+    val liveCategories = (categoriesState as? UiState.Success)?.data.orEmpty()
+    val liveBrands = (brandsState as? UiState.Success)?.data.orEmpty()
+    val systemSettings = (systemSettingsState as? UiState.Success)?.data
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
     val cartCount = cart.sumOf { it.quantity }
 
@@ -295,6 +304,8 @@ fun RxAutoApp(
                             branchesState = branchesState,
                             bookingsState = bookingsState,
                             campaigns = campaigns,
+                            announcementText = systemSettings?.announcementBannerText.orEmpty(),
+                            maintenanceMode = systemSettings?.maintenanceMode == true,
                             favorites = favorites,
                             onNavigateStore = { currentTab = RxTab.STORE },
                             onNavigateGarage = { currentTab = RxTab.GARAGE },
@@ -308,6 +319,8 @@ fun RxAutoApp(
                             strings = strings,
                             productsState = productsState,
                             vehiclesState = vehiclesState,
+                            liveCategories = liveCategories,
+                            liveBrands = liveBrands,
                             favorites = favorites,
                             compareIds = compareIds,
                             onToggleFavorite = vm::toggleFavorite,
