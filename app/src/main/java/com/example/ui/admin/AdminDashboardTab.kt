@@ -91,8 +91,14 @@ fun AdminDashboardTab(
     val preparingCount = remember(orders) { orders.count { it.status in listOf("PREPARING", "READY_FOR_PICKUP", "DELIVERING") } }
     val completedCount = remember(orders) { orders.count { it.status in listOf("COMPLETED", "COLLECTED") } }
     val cancelledCount = remember(orders) { orders.count { it.status in listOf("CANCELLED", "REFUNDED") } }
-    val activeProductsCount = remember(products) { products.count { it.activeProduct } }
-    val lowStockCount = remember(products) { products.count { it.stockQty <= it.lowStockThreshold } }
+    val activeProductsCount = remember(products) { products.count { it.isVisibleToCustomer() } }
+    val outOfStockProducts = remember(products) { products.filter { it.stockQty <= 0L } }
+    val lowStockProducts = remember(products) { products.filter { it.stockQty in 1L..it.lowStockThreshold } }
+    val lowStockCount = lowStockProducts.size
+    val outOfStockCount = outOfStockProducts.size
+    val recentProducts = remember(products) { products.sortedByDescending { it.createdAt?.seconds ?: 0L }.take(5) }
+    val recentOrders = remember(orders) { orders.take(5) }
+    val dateFmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US) }
 
     LazyColumn(
         modifier = Modifier
@@ -185,10 +191,28 @@ fun AdminDashboardTab(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 KpiCard(
+                    title = "Ümumi məhsul",
+                    value = "${products.size}",
+                    icon = Icons.Filled.Inventory2,
+                    accent = StatusBlue,
+                    modifier = Modifier.weight(1f)
+                )
+                KpiCard(
+                    title = "Stokda yoxdur (0)",
+                    value = "$outOfStockCount",
+                    icon = Icons.Filled.Warning,
+                    accent = if (outOfStockCount > 0) StatusRose else StatusEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                KpiCard(
                     title = "Az qalan stok",
                     value = "$lowStockCount",
                     icon = Icons.Filled.Warning,
-                    accent = if (lowStockCount > 0) StatusRose else StatusEmerald,
+                    accent = if (lowStockCount > 0) StatusAmber else StatusEmerald,
                     modifier = Modifier.weight(1f)
                 )
                 if (role.canManageService) {
@@ -199,6 +223,122 @@ fun AdminDashboardTab(
                         accent = StatusAmber,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        if (outOfStockProducts.isNotEmpty() || lowStockProducts.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Stok xəbərdarlıqları (${outOfStockCount + lowStockCount})",
+                    actionLabel = "Anbara keç",
+                    onAction = { onNavigateSection(AdminSection.INVENTORY) }
+                )
+            }
+            items((outOfStockProducts + lowStockProducts).take(5), key = { "alert_${it.id}" }) { p ->
+                val isZero = p.stockQty <= 0L
+                val tint = if (isZero) StatusRose else StatusAmber
+                Surface(
+                    onClick = { onNavigateSection(AdminSection.INVENTORY) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = tint.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, tint.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${p.brand} — ${p.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("SKU: ${p.sku} • Qalıq: ${p.stockQty} / Hədd: ${p.lowStockThreshold}", style = MaterialTheme.typography.bodySmall, color = tint)
+                        }
+                        StatusPill(
+                            text = if (isZero) "Bitib (0)" else "Az qalıb",
+                            containerColor = tint.copy(alpha = 0.16f),
+                            contentColor = tint
+                        )
+                    }
+                }
+            }
+        }
+
+        if (recentOrders.isNotEmpty() && role.canManageOrders) {
+            item {
+                SectionHeader(
+                    title = "Son sifarişlər",
+                    actionLabel = "Hamısı",
+                    onAction = { onNavigateSection(AdminSection.ORDERS) }
+                )
+            }
+            items(recentOrders, key = { "ord_${it.id}" }) { o ->
+                val st = com.example.data.OrderStatus.safeFrom(o.status)
+                Surface(
+                    onClick = { onNavigateSection(AdminSection.ORDERS) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${o.orderNumber} • ${formatAzn(o.totalAzn)}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(o.itemsSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            o.createdAt?.toDate()?.let { d ->
+                                Text(dateFmt.format(d), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        StatusPill(st.az, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                }
+            }
+        }
+
+        if (recentProducts.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Son əlavə edilən məhsullar",
+                    actionLabel = "Kataloq",
+                    onAction = { onNavigateSection(AdminSection.PRODUCTS) }
+                )
+            }
+            items(recentProducts, key = { "prod_${it.id}" }) { p ->
+                val eff = p.effectiveStatus()
+                Surface(
+                    onClick = { onNavigateSection(AdminSection.PRODUCTS) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${p.brand} — ${p.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("${p.sku} • ${formatAzn(p.finalPrice())} • Stok: ${p.stockQty}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        StatusPill(
+                            text = eff.az,
+                            containerColor = when (eff) {
+                                com.example.data.ProductStatus.ON_SALE -> StatusEmerald.copy(alpha = 0.16f)
+                                com.example.data.ProductStatus.OUT_OF_STOCK -> StatusRose.copy(alpha = 0.16f)
+                                else -> StatusAmber.copy(alpha = 0.16f)
+                            },
+                            contentColor = when (eff) {
+                                com.example.data.ProductStatus.ON_SALE -> StatusEmerald
+                                com.example.data.ProductStatus.OUT_OF_STOCK -> StatusRose
+                                else -> StatusAmber
+                            }
+                        )
+                    }
                 }
             }
         }

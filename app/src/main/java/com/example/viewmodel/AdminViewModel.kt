@@ -8,6 +8,7 @@ import com.example.core.ReportExporter
 import com.example.core.UiState
 import com.example.data.AdminAccessLog
 import com.example.data.AdminAccount
+import com.example.data.AdminPermissions
 import com.example.data.AdminRepository
 import com.example.data.AdminRole
 import com.example.data.AppNotification
@@ -22,6 +23,7 @@ import com.example.data.EditableServiceOffering
 import com.example.data.Order
 import com.example.data.OrderStatus
 import com.example.data.Product
+import com.example.data.ProductCost
 import com.example.data.RequestStatus
 import com.example.data.ServiceBooking
 import com.example.data.ServiceRequest
@@ -78,6 +80,9 @@ class AdminViewModel(
     private val _adminRole = MutableStateFlow(AdminRole.NONE)
     val adminRole: StateFlow<AdminRole> = _adminRole.asStateFlow()
 
+    private val _adminPermissions = MutableStateFlow(AdminPermissions())
+    val adminPermissions: StateFlow<AdminPermissions> = _adminPermissions.asStateFlow()
+
     private val _selectedSection = MutableStateFlow(AdminSection.DASHBOARD)
     val selectedSection: StateFlow<AdminSection> = _selectedSection.asStateFlow()
 
@@ -98,15 +103,32 @@ class AdminViewModel(
 
     init {
         viewModelScope.launch {
-            val resolved = repository.resolveStaffRole(currentUserId)
-            _adminRole.value = resolved
+            val (resolvedRole, resolvedPerms) = repository.resolveStaffAccess(currentUserId)
+            _adminRole.value = resolvedRole
+            _adminPermissions.value = resolvedPerms
             _roleResolved.value = true
             if (!loggedEntry) {
                 loggedEntry = true
-                if (resolved.isStaff) {
-                    repository.logAccessAttempt("AUTHORIZED", resolved)
+                if (resolvedRole.isStaff) {
+                    repository.logAccessAttempt("AUTHORIZED", resolvedRole)
                 } else {
-                    repository.logAccessAttempt("DENIED_UNAUTHORIZED", resolved)
+                    repository.logAccessAttempt("DENIED_UNAUTHORIZED", resolvedRole)
+                }
+            }
+            var firstEmit = true
+            repository.observeAdminDocChanges(currentUserId).collect {
+                if (firstEmit) {
+                    firstEmit = false
+                    return@collect
+                }
+                val (updatedRole, updatedPerms) = repository.resolveStaffAccess(
+                    currentUserId,
+                    forceRefreshToken = true
+                )
+                _adminRole.value = updatedRole
+                _adminPermissions.value = updatedPerms
+                if (!updatedRole.isStaff) {
+                    _message.value = "Admin icazəniz ləğv edildi."
                 }
             }
         }
@@ -142,24 +164,26 @@ class AdminViewModel(
         _message.value = null
     }
 
-    fun allowedSections(role: AdminRole): List<AdminSection> = buildList {
+    fun allowedSections(role: AdminRole, perms: AdminPermissions = _adminPermissions.value): List<AdminSection> = buildList {
         if (role.canViewDashboard) add(AdminSection.DASHBOARD)
-        if (role.canManageProducts) {
+        if (role.isSuperAdmin || perms.canAddProducts || perms.canEditProducts) {
             add(AdminSection.PRODUCTS)
             add(AdminSection.CATEGORIES)
             add(AdminSection.BRANDS)
+        }
+        if (role.isSuperAdmin || perms.canAdjustStock || perms.canAddProducts || perms.canEditProducts) {
             add(AdminSection.INVENTORY)
         }
-        if (role.canManageOrders) add(AdminSection.ORDERS)
-        if (role.canManageService) add(AdminSection.SERVICE)
-        if (role.canViewAudit) add(AdminSection.BRANCHES)
-        if (role.canManageCustomers) add(AdminSection.CUSTOMERS)
-        if (role.canManageCampaigns) add(AdminSection.CAMPAIGNS)
+        if (role.isSuperAdmin || perms.canManageOrders) add(AdminSection.ORDERS)
+        if (role.isSuperAdmin || perms.canManageService) add(AdminSection.SERVICE)
+        if (role.isSuperAdmin || perms.canManageBranches || role.canViewAudit) add(AdminSection.BRANCHES)
+        if (role.isSuperAdmin || perms.canViewCustomers) add(AdminSection.CUSTOMERS)
+        if (role.isSuperAdmin || perms.canManageCampaigns) add(AdminSection.CAMPAIGNS)
         if (role.canSendNotifications) add(AdminSection.NOTIFICATIONS)
-        if (role.canViewReports) add(AdminSection.REPORTS)
-        if (role.canManageTickets) add(AdminSection.TICKETS)
+        if (role.isSuperAdmin || perms.canViewReports) add(AdminSection.REPORTS)
+        if (role.isSuperAdmin || perms.canManageTickets) add(AdminSection.TICKETS)
         if (role.canManageStaff) add(AdminSection.STAFF)
-        if (role.canManageSettings) add(AdminSection.SETTINGS)
+        if (role.isSuperAdmin || perms.canManageSettings) add(AdminSection.SETTINGS)
         if (role.canViewAudit) add(AdminSection.AUDIT)
     }
 
@@ -175,64 +199,71 @@ class AdminViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private fun <T> roleGatedList(
-        allow: (AdminRole) -> Boolean,
+        allow: (AdminRole, AdminPermissions) -> Boolean,
         source: () -> Flow<List<T>>
-    ): StateFlow<UiState<List<T>>> = _adminRole
-        .flatMapLatest { role ->
-            if (allow(role)) source() else flowOf(emptyList())
+    ): StateFlow<UiState<List<T>>> = kotlinx.coroutines.flow.combine(_adminRole, _adminPermissions) { r, p -> r to p }
+        .flatMapLatest { (role, perms) ->
+            if (allow(role, perms)) source() else flowOf(emptyList())
         }
         .toUiState()
 
     val products: StateFlow<UiState<List<Product>>> =
-        roleGatedList({ it.isStaff }, repository::observeProducts)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeProducts)
+
+    val productCosts: StateFlow<UiState<Map<String, ProductCost>>> =
+        kotlinx.coroutines.flow.combine(_adminRole, _adminPermissions) { r, p -> r to p }
+            .flatMapLatest { (role, perms) ->
+                if (role.isSuperAdmin || perms.canViewCostPrice) repository.observeProductCosts() else flowOf(emptyMap())
+            }
+            .toUiState()
 
     val categories: StateFlow<UiState<List<CustomCategory>>> =
-        roleGatedList({ it.isStaff }, repository::observeCategories)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeCategories)
 
     val brands: StateFlow<UiState<List<Brand>>> =
-        roleGatedList({ it.isStaff }, repository::observeBrands)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeBrands)
 
     val branches: StateFlow<UiState<List<Branch>>> =
-        roleGatedList({ it.isStaff }, repository::observeBranches)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeBranches)
 
     val stockMovements: StateFlow<UiState<List<StockMovement>>> =
-        roleGatedList({ it.canManageProducts }, repository::observeStockMovements)
+        roleGatedList({ r, p -> r.isSuperAdmin || p.canAdjustStock || p.canManageOrders || r.canViewAudit }, repository::observeStockMovements)
 
     val orders: StateFlow<UiState<List<Order>>> =
-        roleGatedList({ it.canManageOrders }, repository::observeOrders)
+        roleGatedList({ r, p -> r.isSuperAdmin || p.canManageOrders }, repository::observeOrders)
 
     val bookings: StateFlow<UiState<List<ServiceBooking>>> =
-        roleGatedList({ it.canManageService }, repository::observeBookings)
+        roleGatedList({ r, p -> r.isSuperAdmin || p.canManageService }, repository::observeBookings)
 
     val serviceRequests: StateFlow<UiState<List<ServiceRequest>>> =
-        roleGatedList({ it.canManageService }, repository::observeServiceRequests)
+        roleGatedList({ r, p -> r.isSuperAdmin || p.canManageService }, repository::observeServiceRequests)
 
     val serviceOfferings: StateFlow<UiState<List<EditableServiceOffering>>> =
-        roleGatedList({ it.isStaff }, repository::observeServiceOfferings)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeServiceOfferings)
 
     val customers: StateFlow<UiState<List<UserProfile>>> =
-        roleGatedList({ it.canManageCustomers }, repository::observeCustomers)
+        roleGatedList({ r, p -> r.isSuperAdmin || p.canViewCustomers }, repository::observeCustomers)
 
     val campaigns: StateFlow<UiState<List<Campaign>>> =
-        roleGatedList({ it.isStaff }, repository::observeCampaigns)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeCampaigns)
 
     val coupons: StateFlow<UiState<List<Coupon>>> =
-        roleGatedList({ it.isStaff }, repository::observeCoupons)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeCoupons)
 
     val notifications: StateFlow<UiState<List<AppNotification>>> =
-        roleGatedList({ it.isStaff }, repository::observeAllNotifications)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeAllNotifications)
 
     val tickets: StateFlow<UiState<List<SupportTicket>>> =
-        roleGatedList({ it.isStaff }, repository::observeTickets)
+        roleGatedList({ r, _ -> r.isStaff }, repository::observeTickets)
 
     val staffAccounts: StateFlow<UiState<List<AdminAccount>>> =
-        roleGatedList({ it.canManageStaff }, repository::observeAdminAccounts)
+        roleGatedList({ r, _ -> r.canManageStaff }, repository::observeAdminAccounts)
 
     val auditLogs: StateFlow<UiState<List<AuditLogEntry>>> =
-        roleGatedList({ it.canViewAudit }, repository::observeAuditLogs)
+        roleGatedList({ r, _ -> r.canViewAudit }, repository::observeAuditLogs)
 
     val accessLogs: StateFlow<UiState<List<AdminAccessLog>>> =
-        roleGatedList({ it.canViewAudit }, repository::observeAccessLogs)
+        roleGatedList({ r, _ -> r.canViewAudit }, repository::observeAccessLogs)
 
     val systemSettings: StateFlow<UiState<SystemSettings?>> = _adminRole
         .flatMapLatest { role ->
@@ -267,7 +298,9 @@ class AdminViewModel(
 
     fun uploadStorageImage(uri: Uri, folder: String, nameHint: String, onUploaded: (String) -> Unit) {
         registerInteraction()
-        val allowed = if (folder == "campaigns") _adminRole.value.canManageCampaigns else _adminRole.value.canManageProducts
+        val role = _adminRole.value
+        val perms = _adminPermissions.value
+        val allowed = role.isSuperAdmin || if (folder == "campaigns") perms.canManageCampaigns else (perms.canAddProducts || perms.canEditProducts)
         if (!allowed) {
             _message.value = "İcazəniz yoxdur"
             return
@@ -286,8 +319,16 @@ class AdminViewModel(
         }
     }
 
-    fun saveProduct(product: Product, onDone: () -> Unit) =
-        runMutation("Məhsul yadda saxlanıldı", { repository.saveProduct(it, product) }, onDone)
+    fun saveProduct(product: Product, costPriceAzn: Double? = null, onDone: () -> Unit) {
+        val perms = _adminPermissions.value
+        val allowed = _adminRole.value.isSuperAdmin || (if (product.id.isBlank()) perms.canAddProducts else perms.canEditProducts)
+        if (!allowed) {
+            _message.value = "Bu əməliyyat üçün icazəniz yoxdur"
+            return
+        }
+        val canCost = _adminRole.value.isSuperAdmin || perms.canViewCostPrice
+        runMutation("Məhsul yadda saxlanıldı", { repository.saveProduct(it, product, costPriceAzn, canCost) }, onDone)
+    }
 
     fun setProductActive(product: Product, active: Boolean) =
         runMutation(if (active) "Məhsul aktivləşdirildi" else "Məhsul arxivləşdirildi", { repository.setProductActive(it, product, active) })
@@ -295,8 +336,8 @@ class AdminViewModel(
     fun deleteProduct(product: Product) =
         runMutation("Məhsul silindi", { repository.deleteProduct(it, product) })
 
-    fun adjustStock(product: Product, type: String, qty: Long, note: String, onDone: () -> Unit) =
-        runMutation("Stok yeniləndi", { repository.adjustStock(it, product, type, qty, note) }, onDone)
+    fun adjustStock(product: Product, type: String, qty: Long, note: String, branchId: String = "", onDone: () -> Unit) =
+        runMutation("Stok atomik olaraq yeniləndi", { repository.adjustStock(it, product, type, qty, note, branchId) }, onDone)
 
     fun saveCategory(
         code: String,
@@ -413,11 +454,12 @@ class AdminViewModel(
         role: AdminRole,
         active: Boolean,
         note: String,
+        permissions: AdminPermissions,
         isExisting: Boolean,
         onDone: () -> Unit
     ) = runMutation(
-        "Admin hesabı yadda saxlanıldı",
-        { repository.saveAdminAccount(it, targetUid, email, fullName, role, active, note, isExisting) },
+        "Admin hesabı və icazələri yadda saxlanıldı",
+        { repository.saveAdminAccount(it, targetUid, email, fullName, role, active, note, permissions, isExisting) },
         onDone
     )
 

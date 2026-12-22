@@ -438,8 +438,14 @@ class RxAutoRepository(
         return try {
             val uid = requireUserId()
             check(uid == userId) { "Cross-user order blocked" }
-            require(cart.isNotEmpty()) { "Cart is empty" }
-            require(paymentMethod != PaymentMethod.ONLINE_UNCONFIGURED) { "Online payment gateway is not configured" }
+            require(cart.isNotEmpty()) { "Səbət boşdur" }
+            require(paymentMethod != PaymentMethod.ONLINE_UNCONFIGURED) { "Onlayn ödəniş şlüzü hələ konfiqurasiya edilməyib" }
+            cart.forEach { item ->
+                require(item.product.isOrderable()) { "${item.product.name} hazırda satışda deyil və ya stokda yoxdur" }
+                require(item.quantity in 1..item.product.stockQty.toInt()) {
+                    "${item.product.name} üçün kifayət qədər stok yoxdur (qalıq: ${item.product.stockQty})"
+                }
+            }
             val subtotal = cart.sumOf { it.product.finalPrice() * it.quantity }
             val discount = if (coupon != null && coupon.activeCoupon && subtotal >= coupon.minOrderAzn) {
                 (subtotal * coupon.discountPercent / 100.0).coerceAtMost(subtotal)
@@ -448,6 +454,16 @@ class RxAutoRepository(
             val orderNo = "RX-${UUID.randomUUID().toString().take(6).uppercase()}"
             val summary = cart.joinToString("; ") { "${it.quantity}x ${it.product.name} (${it.product.packageSize})" }.take(1000)
             val count = cart.sumOf { it.quantity.toLong() }.coerceAtLeast(1L)
+            val structuredItems = cart.map { item ->
+                mapOf(
+                    "productId" to item.product.id,
+                    "sku" to item.product.sku.take(64),
+                    "name" to item.product.name.take(140),
+                    "quantity" to item.quantity.toLong(),
+                    "unitPriceAzn" to item.product.finalPrice()
+                )
+            }
+            val timestampLabel = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.US).format(java.util.Date())
 
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
@@ -455,6 +471,7 @@ class RxAutoRepository(
                 "branchId" to branch.id.ifBlank { "branch_baku_main" },
                 "branchName" to branch.name.take(120),
                 "itemsSummary" to summary,
+                "items" to structuredItems,
                 "itemCount" to count,
                 "subtotalAzn" to subtotal,
                 "discountAzn" to discount,
@@ -464,6 +481,8 @@ class RxAutoRepository(
                 "paymentStatus" to "PENDING_AT_BRANCH",
                 "pickupWindow" to pickupWindow.trim().take(80),
                 "status" to "PENDING",
+                "stockDeducted" to false,
+                "statusHistory" to listOf("PENDING • $timestampLabel"),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

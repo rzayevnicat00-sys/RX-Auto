@@ -52,6 +52,134 @@ enum class AdminRole(val az: String, val en: String, val ru: String) {
 
 @Keep
 @IgnoreExtraProperties
+data class AdminPermissions(
+    val canAddProducts: Boolean = false,
+    val canEditProducts: Boolean = false,
+    val canAdjustStock: Boolean = false,
+    val canManageOrders: Boolean = false,
+    val canViewCustomers: Boolean = false,
+    val canViewReports: Boolean = false,
+    val canManageBranches: Boolean = false,
+    val canManageCampaigns: Boolean = false,
+    val canManageService: Boolean = false,
+    val canManageTickets: Boolean = false,
+    val canManageSettings: Boolean = false,
+    val canViewCostPrice: Boolean = false
+) {
+    val canAccessCatalog: Boolean get() = canAddProducts || canEditProducts || canAdjustStock
+
+    fun toMap(): Map<String, Boolean> = mapOf(
+        "canAddProducts" to canAddProducts,
+        "canEditProducts" to canEditProducts,
+        "canAdjustStock" to canAdjustStock,
+        "canManageOrders" to canManageOrders,
+        "canViewCustomers" to canViewCustomers,
+        "canViewReports" to canViewReports,
+        "canManageBranches" to canManageBranches,
+        "canManageCampaigns" to canManageCampaigns,
+        "canManageService" to canManageService,
+        "canManageTickets" to canManageTickets,
+        "canManageSettings" to canManageSettings,
+        "canViewCostPrice" to canViewCostPrice
+    )
+
+    companion object {
+        fun allGranted(): AdminPermissions = AdminPermissions(
+            canAddProducts = true,
+            canEditProducts = true,
+            canAdjustStock = true,
+            canManageOrders = true,
+            canViewCustomers = true,
+            canViewReports = true,
+            canManageBranches = true,
+            canManageCampaigns = true,
+            canManageService = true,
+            canManageTickets = true,
+            canManageSettings = true,
+            canViewCostPrice = true
+        )
+
+        fun forRole(role: AdminRole): AdminPermissions = when (role) {
+            AdminRole.SUPER_ADMIN -> allGranted()
+            AdminRole.ADMIN -> AdminPermissions(
+                canAddProducts = true,
+                canEditProducts = true,
+                canAdjustStock = true,
+                canManageOrders = true,
+                canViewCustomers = true,
+                canViewReports = true,
+                canManageBranches = true,
+                canManageCampaigns = true,
+                canManageService = true,
+                canManageTickets = true,
+                canManageSettings = true,
+                canViewCostPrice = true
+            )
+            AdminRole.BRANCH_MANAGER -> AdminPermissions(
+                canAddProducts = true,
+                canEditProducts = true,
+                canAdjustStock = true,
+                canManageOrders = true,
+                canViewCustomers = true,
+                canViewReports = true,
+                canManageBranches = false,
+                canManageCampaigns = true,
+                canManageService = true,
+                canManageTickets = true,
+                canManageSettings = false,
+                canViewCostPrice = false
+            )
+            AdminRole.MANAGER -> AdminPermissions(
+                canManageOrders = true,
+                canViewCustomers = true,
+                canViewReports = true,
+                canManageCampaigns = true,
+                canManageTickets = true
+            )
+            AdminRole.SALES_STAFF -> AdminPermissions(
+                canManageOrders = true,
+                canViewCustomers = true
+            )
+            AdminRole.WAREHOUSE -> AdminPermissions(
+                canAddProducts = true,
+                canEditProducts = true,
+                canAdjustStock = true
+            )
+            AdminRole.SERVICE_MANAGER, AdminRole.TECHNICIAN -> AdminPermissions(
+                canManageService = true
+            )
+            AdminRole.SUPPORT_STAFF -> AdminPermissions(
+                canViewCustomers = true,
+                canManageTickets = true
+            )
+            AdminRole.NONE -> AdminPermissions()
+        }
+
+        fun fromMap(map: Map<String, Any?>?, fallbackRole: AdminRole): AdminPermissions {
+            if (fallbackRole == AdminRole.SUPER_ADMIN) return allGranted()
+            if (map.isNullOrEmpty()) return forRole(fallbackRole)
+            val base = forRole(fallbackRole)
+            fun flag(key: String, default: Boolean): Boolean = (map[key] as? Boolean) ?: default
+            return AdminPermissions(
+                canAddProducts = flag("canAddProducts", base.canAddProducts),
+                canEditProducts = flag("canEditProducts", base.canEditProducts),
+                canAdjustStock = flag("canAdjustStock", base.canAdjustStock),
+                canManageOrders = flag("canManageOrders", base.canManageOrders),
+                canViewCustomers = flag("canViewCustomers", base.canViewCustomers),
+                canViewReports = flag("canViewReports", base.canViewReports),
+                canManageBranches = flag("canManageBranches", base.canManageBranches),
+                canManageCampaigns = flag("canManageCampaigns", base.canManageCampaigns),
+                canManageService = flag("canManageService", base.canManageService),
+                canManageTickets = flag("canManageTickets", base.canManageTickets),
+                canManageSettings = flag("canManageSettings", base.canManageSettings),
+                canViewCostPrice = flag("canViewCostPrice", base.canViewCostPrice)
+            )
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class AdminAccount(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -60,8 +188,22 @@ data class AdminAccount(
     val role: String = "MANAGER",
     val activeAdmin: Boolean = true,
     val permissionsNote: String = "",
+    val permissions: Map<String, Boolean> = emptyMap(),
     val grantedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun resolvedPermissions(): AdminPermissions =
+        AdminPermissions.fromMap(permissions, AdminRole.safeFrom(role))
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProductCost(
+    @DocumentId val id: String = "",
+    val productId: String = "",
+    val costPriceAzn: Double = 0.0,
+    val updatedByEmail: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -98,6 +240,7 @@ data class StockMovement(
     val productId: String = "",
     val productName: String = "",
     val sku: String = "",
+    val branchId: String = "",
     val movementType: String = "ADJUST",
     val deltaQty: Long = 0L,
     val previousQty: Long = 0L,

@@ -51,9 +51,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.AppLanguage
 import com.example.core.RxStrings
 import com.example.data.CompatibilityLevel
 import com.example.data.Product
+import com.example.data.ProductStatus
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusRose
@@ -340,6 +342,20 @@ fun ProductCard(
                 }
             }
 
+            val effectiveStatus = product.effectiveStatus()
+            val canOrder = product.isOrderable()
+            val stockTint = when (effectiveStatus) {
+                ProductStatus.ON_SALE -> StatusEmerald
+                ProductStatus.LOW_STOCK -> StatusAmber
+                ProductStatus.OUT_OF_STOCK, ProductStatus.PAUSED, ProductStatus.ARCHIVED -> StatusRose
+            }
+            val stockText = when (effectiveStatus) {
+                ProductStatus.ON_SALE -> "${strings.inStock} (${product.stockQty})"
+                ProductStatus.LOW_STOCK -> "${effectiveStatus.label(AppLanguage.AZ)} (${product.stockQty})"
+                ProductStatus.OUT_OF_STOCK -> strings.outOfStock
+                ProductStatus.PAUSED, ProductStatus.ARCHIVED -> effectiveStatus.label(AppLanguage.AZ)
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = product.brand.uppercase(),
@@ -354,9 +370,9 @@ fun ProductCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${product.packageSize} • ${if (product.stockQty > 0) "${strings.inStock} (${product.stockQty})" else strings.outOfStock}",
+                    text = "${product.packageSize} • $stockText",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (product.stockQty > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                    color = stockTint
                 )
             }
 
@@ -390,9 +406,9 @@ fun ProductCard(
                 }
                 Surface(
                     onClick = onAddToCart,
-                    enabled = product.stockQty > 0,
+                    enabled = canOrder,
                     shape = MaterialTheme.shapes.small,
-                    color = if (product.stockQty > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (canOrder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.testTag("add_cart_${product.sku}")
                 ) {
                     Box(
@@ -402,7 +418,7 @@ fun ProductCard(
                         Icon(
                             imageVector = Icons.Filled.AddShoppingCart,
                             contentDescription = strings.addToCart,
-                            tint = if (product.stockQty > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (canOrder) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }

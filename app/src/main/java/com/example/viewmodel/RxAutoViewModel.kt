@@ -166,7 +166,7 @@ class RxAutoViewModel(
 
     // --- Cart & Compare & Favorites ---
     fun addToCart(product: Product, addedMsg: String) {
-        if (product.stockQty <= 0L) return
+        if (!product.isOrderable()) return
         _cart.update { items ->
             val existing = items.firstOrNull { it.product.id == product.id }
             if (existing != null) {

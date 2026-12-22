@@ -33,12 +33,31 @@ service cloud.firestore {
         request.auth.token.email == 'rzayevnicat00@gmail.com';
     }
 
+    function claimExplicitlyRevoked() {
+      return isSignedIn() &&
+        ('activeAdmin' in request.auth.token) &&
+        request.auth.token.activeAdmin == false;
+    }
+
+    function hasActiveAdminClaim() {
+      return isSignedIn() &&
+        ('activeAdmin' in request.auth.token) &&
+        request.auth.token.activeAdmin == true &&
+        ('role' in request.auth.token) &&
+        (request.auth.token.role is string) &&
+        request.auth.token.role in [
+          'SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER',
+          'SALES_STAFF', 'WAREHOUSE', 'SERVICE_MANAGER', 'TECHNICIAN', 'SUPPORT_STAFF'
+        ];
+    }
+
     function adminDocPath(uid) {
       return /databases/$(database)/documents/admins/$(uid);
     }
 
     function hasActiveAdminDoc() {
       return isSignedIn() &&
+        !claimExplicitlyRevoked() &&
         exists(adminDocPath(request.auth.uid)) &&
         get(adminDocPath(request.auth.uid)).data.activeAdmin == true;
     }
@@ -46,42 +65,162 @@ service cloud.firestore {
     function staffRole() {
       return isBootstrapSuperAdmin()
         ? 'SUPER_ADMIN'
-        : (hasActiveAdminDoc() ? get(adminDocPath(request.auth.uid)).data.role : 'NONE');
+        : (hasActiveAdminClaim()
+            ? request.auth.token.role
+            : (hasActiveAdminDoc() ? get(adminDocPath(request.auth.uid)).data.role : 'NONE'));
     }
 
     function isSuperAdmin() {
-      return isBootstrapSuperAdmin() || (hasActiveAdminDoc() && staffRole() == 'SUPER_ADMIN');
+      return isBootstrapSuperAdmin() || (!claimExplicitlyRevoked() && staffRole() == 'SUPER_ADMIN');
     }
 
     function isAdmin() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN'];
+      return !claimExplicitlyRevoked() && staffRole() in ['SUPER_ADMIN', 'ADMIN'];
     }
 
     function isAnyStaff() {
-      return staffRole() in [
+      return !claimExplicitlyRevoked() && staffRole() in [
         'SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER',
         'SALES_STAFF', 'WAREHOUSE', 'SERVICE_MANAGER', 'TECHNICIAN', 'SUPPORT_STAFF'
       ];
     }
 
+    function adminData() {
+      return get(adminDocPath(request.auth.uid)).data;
+    }
+
+    function hasClaimPerm(flag) {
+      return hasActiveAdminClaim() &&
+        ('permissions' in request.auth.token) &&
+        (request.auth.token.permissions is map) &&
+        (flag in request.auth.token.permissions) &&
+        request.auth.token.permissions[flag] == true;
+    }
+
+    function claimPermDisabled(flag) {
+      return hasActiveAdminClaim() &&
+        ('permissions' in request.auth.token) &&
+        (request.auth.token.permissions is map) &&
+        (flag in request.auth.token.permissions) &&
+        request.auth.token.permissions[flag] == false;
+    }
+
+    function hasExplicitPerm(flag) {
+      return !claimExplicitlyRevoked() && (
+        hasClaimPerm(flag) || (
+          !hasActiveAdminClaim() &&
+          hasActiveAdminDoc() &&
+          ('permissions' in adminData()) &&
+          (adminData().permissions is map) &&
+          (flag in adminData().permissions) &&
+          adminData().permissions[flag] == true
+        )
+      );
+    }
+
+    function permDisabled(flag) {
+      return claimPermDisabled(flag) || (
+        !hasActiveAdminClaim() &&
+        hasActiveAdminDoc() &&
+        ('permissions' in adminData()) &&
+        (adminData().permissions is map) &&
+        (flag in adminData().permissions) &&
+        adminData().permissions[flag] == false
+      );
+    }
+
+    function canAddProducts() {
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canAddProducts') ||
+          (!permDisabled('canAddProducts') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'])
+        )
+      );
+    }
+
+    function canEditProducts() {
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canEditProducts') ||
+          (!permDisabled('canEditProducts') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'])
+        )
+      );
+    }
+
+    function canAdjustStock() {
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canAdjustStock') ||
+          (!permDisabled('canAdjustStock') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'])
+        )
+      );
+    }
+
+    function canViewCostPrice() {
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canViewCostPrice') ||
+          (!permDisabled('canViewCostPrice') && staffRole() == 'ADMIN')
+        )
+      );
+    }
+
     function canManageProducts() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'];
+      return canAddProducts() || canEditProducts() || canAdjustStock();
     }
 
     function canManageOrders() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'SALES_STAFF'];
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canManageOrders') ||
+          (!permDisabled('canManageOrders') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'SALES_STAFF'])
+        )
+      );
     }
 
     function canManageCustomers() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'SALES_STAFF', 'SUPPORT_STAFF'];
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canViewCustomers') ||
+          (!permDisabled('canViewCustomers') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'SALES_STAFF', 'SUPPORT_STAFF'])
+        )
+      );
     }
 
     function canManageService() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'SERVICE_MANAGER', 'TECHNICIAN'];
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canManageService') ||
+          (!permDisabled('canManageService') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'SERVICE_MANAGER', 'TECHNICIAN'])
+        )
+      );
     }
 
     function canManageCampaigns() {
-      return staffRole() in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER'];
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canManageCampaigns') ||
+          (!permDisabled('canManageCampaigns') && staffRole() in ['ADMIN', 'BRANCH_MANAGER', 'MANAGER'])
+        )
+      );
+    }
+
+    function canManageBranches() {
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canManageBranches') ||
+          (!permDisabled('canManageBranches') && staffRole() == 'ADMIN')
+        )
+      );
+    }
+
+    function canManageSettings() {
+      return isSuperAdmin() || (
+        !claimExplicitlyRevoked() && (
+          hasExplicitPerm('canManageSettings') ||
+          (!permDisabled('canManageSettings') && staffRole() == 'ADMIN')
+        )
+      );
     }
 
     function isValidTimestamp(ts) {
@@ -136,8 +275,24 @@ service cloud.firestore {
         ] &&
         data.activeAdmin is bool &&
         isOptionalString(data, 'permissionsNote', 300) &&
+        (!('permissions' in data) || (data.permissions is map && data.permissions.size() <= 24)) &&
         isOptionalString(data, 'grantedByUid', 128) &&
+        (!('claimsSyncedAt' in data) || isValidTimestamp(data.claimsSyncedAt)) &&
         isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFcmToken(data) {
+      return data.token is string && data.token.size() >= 20 && data.token.size() <= 512 &&
+        data.platform in ['ANDROID', 'IOS', 'WEB'] &&
+        isOptionalString(data, 'deviceInfo', 160) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProductCost(data) {
+      return data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.costPriceAzn is number && data.costPriceAzn >= 0 && data.costPriceAzn <= 50000 &&
+        isOptionalString(data, 'updatedByEmail', 180) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -165,7 +320,8 @@ service cloud.firestore {
       return data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
         data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
         data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
-        data.movementType in ['IN', 'OUT', 'ADJUST', 'ARCHIVE'] &&
+        isOptionalString(data, 'branchId', 128) &&
+        data.movementType in ['IN', 'OUT', 'ADJUST', 'SALE', 'RETURN', 'ARCHIVE'] &&
         data.deltaQty is number && data.deltaQty >= -100000 && data.deltaQty <= 100000 &&
         data.previousQty is number && data.previousQty >= 0 && data.previousQty <= 100000 &&
         data.newQty is number && data.newQty >= 0 && data.newQty <= 100000 &&
@@ -280,6 +436,7 @@ service cloud.firestore {
         data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 80 &&
         data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 64 &&
         isOptionalString(data, 'barcode', 64) &&
+        isOptionalString(data, 'oemNumber', 80) &&
         data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
         isOptionalString(data, 'viscosity', 24) &&
         data.packageSize is string && data.packageSize.size() >= 1 && data.packageSize.size() <= 40 &&
@@ -288,6 +445,10 @@ service cloud.firestore {
         data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000 &&
         isOptionalNumber(data, 'lowStockThreshold', 0, 10000) &&
         isOptionalBool(data, 'activeProduct') &&
+        (!('productStatus' in data) || data.productStatus in ['ON_SALE', 'LOW_STOCK', 'OUT_OF_STOCK', 'PAUSED', 'ARCHIVED']) &&
+        isOptionalString(data, 'branchId', 128) &&
+        isOptionalString(data, 'branchName', 120) &&
+        (!('branchStocks' in data) || (data.branchStocks is map && data.branchStocks.size() <= 50)) &&
         isOptionalString(data, 'oemApprovals', 240) &&
         isOptionalString(data, 'aceaSpec', 60) &&
         isOptionalString(data, 'apiSpec', 60) &&
@@ -321,6 +482,7 @@ service cloud.firestore {
         data.branchId is string && data.branchId.size() >= 1 && data.branchId.size() <= 128 &&
         data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 120 &&
         data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 1000 &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 100)) &&
         data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 500 &&
         data.subtotalAzn is number && data.subtotalAzn >= 0 && data.subtotalAzn <= 500000 &&
         data.discountAzn is number && data.discountAzn >= 0 && data.discountAzn <= 500000 &&
@@ -334,6 +496,8 @@ service cloud.firestore {
           'PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP',
           'DELIVERING', 'COMPLETED', 'COLLECTED', 'CANCELLED', 'REFUND_REQUESTED', 'REFUNDED'
         ] &&
+        isOptionalBool(data, 'stockDeducted') &&
+        (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 50)) &&
         isOptionalString(data, 'note', 500) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -434,7 +598,7 @@ service cloud.firestore {
       allow list: if isSuperAdmin();
       allow create: if isValidId(adminUid) && isSuperAdmin() &&
         incoming().keys().hasAll(['userId', 'email', 'fullName', 'role', 'activeAdmin', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'email', 'fullName', 'role', 'activeAdmin', 'permissionsNote', 'grantedByUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'fullName', 'role', 'activeAdmin', 'permissionsNote', 'permissions', 'grantedByUid', 'createdAt', 'updatedAt']) &&
         isValidAdminAccount(incoming());
       allow update: if isValidId(adminUid) && isSuperAdmin() &&
         isValidAdminAccount(incoming()) &&
@@ -467,15 +631,26 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Stock movements ledger (append-only)
+    // Stock movements ledger (append-only, includes atomic order SALE/RETURN writes)
     match /stockMovements/{movementId} {
-      allow get: if isValidId(movementId) && canManageProducts();
-      allow list: if canManageProducts();
-      allow create: if isValidId(movementId) && canManageProducts() &&
+      allow get: if isValidId(movementId) && (canAdjustStock() || canManageOrders() || isAdmin());
+      allow list: if canAdjustStock() || canManageOrders() || isAdmin();
+      allow create: if isValidId(movementId) && (canAdjustStock() || canManageOrders()) &&
         incoming().keys().hasAll(['productId', 'productName', 'sku', 'movementType', 'deltaQty', 'previousQty', 'newQty', 'actorEmail', 'createdAt']) &&
-        incoming().keys().hasOnly(['productId', 'productName', 'sku', 'movementType', 'deltaQty', 'previousQty', 'newQty', 'note', 'actorEmail', 'createdAt']) &&
+        incoming().keys().hasOnly(['productId', 'productName', 'sku', 'branchId', 'movementType', 'deltaQty', 'previousQty', 'newQty', 'note', 'actorEmail', 'createdAt']) &&
         isValidStockMovement(incoming());
       allow update, delete: if false;
+    }
+
+    // Private staff-only product cost prices (zero customer read access!)
+    match /productCosts/{productId} {
+      allow get: if isValidId(productId) && canViewCostPrice();
+      allow list: if canViewCostPrice();
+      allow create, update: if isValidId(productId) && canViewCostPrice() &&
+        incoming().keys().hasAll(['productId', 'costPriceAzn', 'updatedAt']) &&
+        incoming().keys().hasOnly(['productId', 'costPriceAzn', 'updatedByEmail', 'updatedAt']) &&
+        isValidProductCost(incoming());
+      allow delete: if isValidId(productId) && isSuperAdmin();
     }
 
     // Custom categories
@@ -534,11 +709,11 @@ service cloud.firestore {
       allow delete: if isValidId(campaignId) && isAdmin();
     }
 
-    // Global system settings (readable by signed-in users, editable by Admin/Super Admin)
+    // Global system settings (readable by signed-in users, editable by authorized admin/Super Admin)
     match /systemSettings/{settingsId} {
       allow get: if isValidId(settingsId) && isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isValidId(settingsId) && isAdmin() &&
+      allow create: if isValidId(settingsId) && canManageSettings() &&
         incoming().keys().hasAll(['businessName', 'currencyLabel', 'maintenanceMode', 'paymentOnlineEnabled', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly([
           'businessName', 'supportEmail', 'supportPhone', 'whatsappNumber', 'currencyLabel',
@@ -546,7 +721,7 @@ service cloud.firestore {
           'announcementBannerText', 'paymentOnlineEnabled', 'updatedByEmail', 'createdAt', 'updatedAt'
         ]) &&
         isValidSystemSettings(incoming());
-      allow update: if isValidId(settingsId) && isAdmin() &&
+      allow update: if isValidId(settingsId) && canManageSettings() &&
         isValidSystemSettings(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(settingsId) && isSuperAdmin();
@@ -651,27 +826,43 @@ service cloud.firestore {
           isValidBonusTransaction(incoming());
         allow update, delete: if false;
       }
+
+      // Owner-isolated FCM device push tokens (read by Cloud Functions Admin SDK)
+      match /fcmTokens/{tokenId} {
+        allow get: if isValidId(userId) && isValidId(tokenId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create, update: if isValidId(userId) && isValidId(tokenId) && isOwner(userId) &&
+          incoming().keys().hasAll(['token', 'platform', 'updatedAt']) &&
+          incoming().keys().hasOnly(['token', 'platform', 'deviceInfo', 'updatedAt']) &&
+          isValidFcmToken(incoming());
+        allow delete: if isValidId(userId) && isValidId(tokenId) && isOwner(userId);
+      }
     }
 
     // Store catalog
     match /products/{productId} {
       allow get: if isValidId(productId) && isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isValidId(productId) && canManageProducts() &&
+      allow create: if isValidId(productId) && canAddProducts() &&
         incoming().keys().hasAll([
           'name', 'brand', 'sku', 'category', 'packageSize', 'priceAzn',
           'discountAzn', 'stockQty', 'imageKey', 'description', 'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'name', 'brand', 'sku', 'barcode', 'category', 'viscosity', 'packageSize',
+          'name', 'brand', 'sku', 'barcode', 'oemNumber', 'category', 'viscosity', 'packageSize',
           'priceAzn', 'discountAzn', 'stockQty', 'lowStockThreshold', 'activeProduct',
+          'productStatus', 'branchId', 'branchName', 'branchStocks',
           'oemApprovals', 'aceaSpec', 'apiSpec', 'recommendedLiters', 'imageKey', 'imageUrl',
           'compatibleVehicles', 'description', 'warrantyInfo', 'createdAt', 'updatedAt'
         ]) &&
         isValidProduct(incoming());
-      allow update: if isValidId(productId) && canManageProducts() &&
+      allow update: if isValidId(productId) &&
         isValidProduct(incoming()) &&
-        incoming().createdAt == existing().createdAt;
+        incoming().createdAt == existing().createdAt && (
+          canEditProducts() ||
+          ((canAdjustStock() || canManageOrders()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['stockQty', 'productStatus', 'branchStocks', 'updatedAt']))
+        );
       allow delete: if isValidId(productId) && isAdmin();
     }
 
@@ -679,7 +870,7 @@ service cloud.firestore {
     match /branches/{branchId} {
       allow get: if isValidId(branchId) && isSignedIn();
       allow list: if isSignedIn();
-      allow create: if isValidId(branchId) && isAdmin() &&
+      allow create: if isValidId(branchId) && canManageBranches() &&
         incoming().keys().hasAll([
           'name', 'city', 'address', 'phone', 'workingHours',
           'pickupInstructions', 'serviceBayCount', 'activeBranch',
@@ -691,7 +882,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         isValidBranch(incoming());
-      allow update: if isValidId(branchId) && isAdmin() &&
+      allow update: if isValidId(branchId) && canManageBranches() &&
         isValidBranch(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(branchId) && isSuperAdmin();
@@ -704,6 +895,7 @@ service cloud.firestore {
       allow create: if isValidId(orderId) && isSignedIn() &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'PENDING' &&
+        (!('stockDeducted' in incoming()) || incoming().stockDeducted == false) &&
         incoming().paymentStatus in ['PENDING_AT_BRANCH', 'SETUP_REQUIRED'] &&
         incoming().keys().hasAll([
           'userId', 'orderNumber', 'branchId', 'branchName', 'itemsSummary',
@@ -712,10 +904,10 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         incoming().keys().hasOnly([
-          'userId', 'orderNumber', 'branchId', 'branchName', 'itemsSummary',
+          'userId', 'orderNumber', 'branchId', 'branchName', 'itemsSummary', 'items',
           'itemCount', 'subtotalAzn', 'discountAzn', 'bonusRedeemed', 'totalAzn',
           'couponCode', 'paymentMethod', 'paymentStatus', 'pickupWindow', 'status',
-          'note', 'createdAt', 'updatedAt'
+          'stockDeducted', 'statusHistory', 'note', 'createdAt', 'updatedAt'
         ]) &&
         isValidOrder(incoming());
       allow update: if isValidId(orderId) && isSignedIn() &&

@@ -48,6 +48,7 @@ import com.example.core.AppLanguage
 import com.example.core.UiState
 import com.example.data.AdminAccessLog
 import com.example.data.AdminAccount
+import com.example.data.AdminPermissions
 import com.example.data.AdminRole
 import com.example.data.AuditLogEntry
 import com.example.ui.components.RxEmptyState
@@ -64,7 +65,7 @@ import com.example.ui.theme.StatusRose
 fun AdminStaffTab(
     staffState: UiState<List<AdminAccount>>,
     isBusy: Boolean,
-    onSaveStaff: (String, String, String, AdminRole, Boolean, String, Boolean, () -> Unit) -> Unit
+    onSaveStaff: (String, String, String, AdminRole, Boolean, String, AdminPermissions, Boolean, () -> Unit) -> Unit
 ) {
     val accounts = (staffState as? UiState.Success)?.data.orEmpty()
     var query by remember { mutableStateOf("") }
@@ -187,9 +188,16 @@ fun AdminStaffTab(
         var uid by remember { mutableStateOf(target.userId) }
         var email by remember { mutableStateOf(target.email) }
         var fullName by remember { mutableStateOf(target.fullName) }
-        var selectedRole by remember { mutableStateOf(AdminRole.safeFrom(target.role).takeIf { it.isStaff } ?: AdminRole.MANAGER) }
+        var selectedRole by remember { mutableStateOf(AdminRole.safeFrom(target.role).takeIf { it.isStaff } ?: AdminRole.ADMIN) }
         var active by remember { mutableStateOf(target.activeAdmin) }
         var note by remember { mutableStateOf(target.permissionsNote) }
+        var perms by remember {
+            mutableStateOf(
+                if (isEditingExisting) target.resolvedPermissions()
+                else AdminPermissions.forRole(selectedRole)
+            )
+        }
+        val isBootstrapProtected = email.trim().equals(com.example.data.RxAutoRepository.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)
 
         ModalBottomSheet(onDismissRequest = { editingAccount = null }) {
             Column(
@@ -200,30 +208,74 @@ fun AdminStaffTab(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(if (isEditingExisting) "Heyət hesabına düzəliş" else "Yeni heyət hesabı", style = MaterialTheme.typography.headlineSmall)
+                Text(if (isEditingExisting) "Heyət hesabı və icazələr" else "Yeni admin / heyət hesabı", style = MaterialTheme.typography.headlineSmall)
+                if (isBootstrapProtected) {
+                    Text(
+                        "Əsas Super Admin hesabı qorunur — deaktiv edilə və ya rol endirilə bilməz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusAmber
+                    )
+                }
                 OutlinedTextField(uid, { uid = it }, enabled = !isEditingExisting, label = { Text("Firebase UID") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(fullName, { fullName = it }, label = { Text("Ad və soyad") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(email, { email = it }, label = { Text("Google e-poçt") }, modifier = Modifier.fillMaxWidth())
-                Text("Rol seçimi", style = MaterialTheme.typography.labelMedium)
+                Text("Səviyyə / Rol seçimi", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(AdminRole.assignableRoles) { r ->
-                        FilterChip(selected = selectedRole == r, onClick = { selectedRole = r }, label = { Text(r.az) })
+                        FilterChip(
+                            selected = selectedRole == r,
+                            onClick = {
+                                selectedRole = r
+                                perms = AdminPermissions.forRole(r)
+                            },
+                            label = { Text(r.az) }
+                        )
                     }
+                }
+                Text("Fərdi icazələr (Super Admin nəzarəti)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                val isSuper = selectedRole == AdminRole.SUPER_ADMIN
+                if (isSuper) {
+                    Text("Super Admin bütün bölmələrə və admin idarəetməsinə tam səlahiyyətlidir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    PermToggleRow("Məhsul əlavə etmək", perms.canAddProducts) { perms = perms.copy(canAddProducts = it) }
+                    PermToggleRow("Məhsul redaktə etmək", perms.canEditProducts) { perms = perms.copy(canEditProducts = it) }
+                    PermToggleRow("Stok dəyişmək (Anbar)", perms.canAdjustStock) { perms = perms.copy(canAdjustStock = it) }
+                    PermToggleRow("Maya dəyərini görmək", perms.canViewCostPrice) { perms = perms.copy(canViewCostPrice = it) }
+                    PermToggleRow("Sifarişləri idarə etmək", perms.canManageOrders) { perms = perms.copy(canManageOrders = it) }
+                    PermToggleRow("Müştərilərə baxmaq", perms.canViewCustomers) { perms = perms.copy(canViewCustomers = it) }
+                    PermToggleRow("Hesabatlara baxmaq", perms.canViewReports) { perms = perms.copy(canViewReports = it) }
+                    PermToggleRow("Filialları idarə etmək", perms.canManageBranches) { perms = perms.copy(canManageBranches = it) }
+                    PermToggleRow("Kampaniya və kuponlar", perms.canManageCampaigns) { perms = perms.copy(canManageCampaigns = it) }
+                    PermToggleRow("Servis idarəetməsi", perms.canManageService) { perms = perms.copy(canManageService = it) }
+                    PermToggleRow("Dəstək müraciətləri", perms.canManageTickets) { perms = perms.copy(canManageTickets = it) }
+                    PermToggleRow("Sistem parametrləri", perms.canManageSettings) { perms = perms.copy(canManageSettings = it) }
                 }
                 OutlinedTextField(note, { note = it }, label = { Text("İcazə qeydi (ixtiyari)") }, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Admin girişi aktivdir", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = active, onCheckedChange = { active = it })
+                    Switch(checked = active, enabled = !isBootstrapProtected, onCheckedChange = { active = it })
                 }
                 Button(
                     onClick = {
-                        onSaveStaff(uid, email, fullName, selectedRole, active, note, isEditingExisting) { editingAccount = null }
+                        onSaveStaff(uid, email, fullName, selectedRole, active, note, perms, isEditingExisting) { editingAccount = null }
                     },
                     enabled = !isBusy && uid.trim().length >= 4 && email.trim().length >= 3 && fullName.isNotBlank(),
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) { Text("Yadda saxla") }
             }
         }
+    }
+}
+
+@Composable
+private fun PermToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

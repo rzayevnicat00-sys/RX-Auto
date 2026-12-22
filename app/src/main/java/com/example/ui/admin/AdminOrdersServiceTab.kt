@@ -198,8 +198,38 @@ fun AdminOrdersTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Sifariş ${target.orderNumber}", style = MaterialTheme.typography.headlineSmall)
-                Text("Müştəri ID: ${target.userId.take(12)}…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(target.itemsSummary, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(
+                        text = OrderStatus.safeFrom(target.status).az,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    StatusPill(
+                        text = if (target.stockDeducted) "Stok çıxılıb ✓" else "Stok çıxılmayıb",
+                        containerColor = if (target.stockDeducted) StatusEmerald.copy(alpha = 0.16f) else StatusAmber.copy(alpha = 0.16f),
+                        contentColor = if (target.stockDeducted) StatusEmerald else StatusAmber
+                    )
+                }
+                Text("Müştəri ID: ${target.userId.take(12)}… • Filial: ${target.branchName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (target.items.isNotEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Sifariş tərkibi (${target.itemCount} ədəd)", style = MaterialTheme.typography.labelLarge)
+                            target.items.forEach { li ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${li.quantity}× ${li.name} (${li.sku})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    Text(formatAzn(li.unitPriceAzn * li.quantity), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(target.itemsSummary, style = MaterialTheme.typography.bodyMedium)
+                }
                 Text("Ödəniş: ${target.paymentMethod} (${target.paymentStatus})", style = MaterialTheme.typography.bodySmall)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("PENDING_AT_BRANCH" to "Gözləyir", "PAID_VERIFIED" to "Təsdiqləndi", "REFUNDED" to "Geri ödənildi")) { (code, label) ->
@@ -215,6 +245,22 @@ fun AdminOrdersTab(
                 }
                 Text("Cəmi: ${formatAzn(target.totalAzn)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (target.note.isNotBlank()) Text("Qeyd: ${target.note}", style = MaterialTheme.typography.bodySmall)
+
+                if (target.statusHistory.isNotEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Status tarixçəsi", style = MaterialTheme.typography.labelLarge)
+                            target.statusHistory.asReversed().forEach { h ->
+                                Text("• $h", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Müştəriyə bildiriş göndər", style = MaterialTheme.typography.bodyMedium)

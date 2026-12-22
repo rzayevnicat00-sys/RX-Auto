@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -158,6 +159,7 @@ fun ProfileScreen(
                             Text(profile?.email ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(4.dp))
                             val isVerified = Firebase.auth.currentUser?.isEmailVerified == true
+                            var verifyFeedback by remember { mutableStateOf<String?>(null) }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 StatusPill(
                                     text = profile?.membershipTier ?: "STANDARD",
@@ -168,6 +170,25 @@ fun ProfileScreen(
                                     text = if (isVerified) "Təsdiqlənmiş" else "Yoxlanılmamış",
                                     containerColor = if (isVerified) StatusEmerald.copy(alpha = 0.16f) else StatusAmber.copy(alpha = 0.16f),
                                     contentColor = if (isVerified) StatusEmerald else StatusAmber
+                                )
+                            }
+                            if (!isVerified) {
+                                TextButton(
+                                    onClick = {
+                                        Firebase.auth.currentUser?.sendEmailVerification()
+                                            ?.addOnSuccessListener { verifyFeedback = "Təsdiq məktubu göndərildi." }
+                                            ?.addOnFailureListener { e -> verifyFeedback = e.localizedMessage ?: "Göndərilə bilmədi." }
+                                    },
+                                    modifier = Modifier.testTag("resend_verification_button")
+                                ) {
+                                    Text("Təsdiq məktubunu yenidən göndər", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (verifyFeedback != null) {
+                                Text(
+                                    text = verifyFeedback ?: "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             if (profile?.termsAccepted == true) {

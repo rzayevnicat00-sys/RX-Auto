@@ -110,7 +110,7 @@ fun AdminPanelScreen(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
                 AdminViewModel(
-                    repository = AdminRepository(db),
+                    repository = AdminRepository(db, contentResolver = app.contentResolver),
                     currentUserId = currentUserId,
                     currentUserEmail = Firebase.auth.currentUser?.email ?: "staff@rxauto.az"
                 )
@@ -125,6 +125,7 @@ fun AdminPanelScreen(
 
     val roleResolved by vm.roleResolved.collectAsStateWithLifecycle()
     val role by vm.adminRole.collectAsStateWithLifecycle()
+    val perms by vm.adminPermissions.collectAsStateWithLifecycle()
     val section by vm.selectedSection.collectAsStateWithLifecycle()
     val sessionExpired by vm.sessionExpired.collectAsStateWithLifecycle()
     val remainingSec by vm.remainingSeconds.collectAsStateWithLifecycle()
@@ -132,6 +133,7 @@ fun AdminPanelScreen(
     val message by vm.message.collectAsStateWithLifecycle()
 
     val productsState by vm.products.collectAsStateWithLifecycle()
+    val productCostsState by vm.productCosts.collectAsStateWithLifecycle()
     val categoriesState by vm.categories.collectAsStateWithLifecycle()
     val brandsState by vm.brands.collectAsStateWithLifecycle()
     val branchesState by vm.branches.collectAsStateWithLifecycle()
@@ -207,7 +209,7 @@ fun AdminPanelScreen(
         return
     }
 
-    val sections = remember(role) { vm.allowedSections(role) }
+    val sections = remember(role, perms) { vm.allowedSections(role, perms) }
     val timeLabel = remember(remainingSec) {
         val m = remainingSec / 60
         val s = remainingSec % 60
@@ -333,9 +335,12 @@ fun AdminPanelScreen(
                     )
                     AdminSection.PRODUCTS -> AdminProductsTab(
                         role = role,
+                        permissions = perms,
                         productsState = productsState,
+                        productCostsState = productCostsState,
                         categoriesState = categoriesState,
                         brandsState = brandsState,
+                        branchesState = branchesState,
                         isBusy = isBusy,
                         onUploadImage = vm::uploadProductImage,
                         onSaveProduct = vm::saveProduct,
@@ -364,6 +369,7 @@ fun AdminPanelScreen(
                     AdminSection.INVENTORY -> AdminInventoryTab(
                         productsState = productsState,
                         movementsState = movementsState,
+                        branchesState = branchesState,
                         isBusy = isBusy,
                         onAdjustStock = vm::adjustStock
                     )
@@ -386,6 +392,7 @@ fun AdminPanelScreen(
                     AdminSection.BRANCHES -> AdminBranchesTab(
                         role = role,
                         branchesState = branchesState,
+                        productsState = productsState,
                         isBusy = isBusy,
                         onSaveBranch = vm::saveBranch,
                         onDeleteBranch = vm::deleteBranch

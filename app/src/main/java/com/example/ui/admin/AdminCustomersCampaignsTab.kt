@@ -169,8 +169,12 @@ fun AdminCustomersTab(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val dateFmt = remember { java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.US) }
                 Text(target.fullName, style = MaterialTheme.typography.headlineSmall)
-                Text("${target.email} • ${target.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${target.email} • ${target.phone.ifBlank { "Telefon yoxdur" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                target.createdAt?.toDate()?.let { d ->
+                    Text("Qeydiyyat tarixi: ${dateFmt.format(d)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Text("Üzv səviyyəsi: ${target.membershipTier} • Bonus: ${target.bonusBalance.toInt()}", style = MaterialTheme.typography.bodyMedium)
                 Text("Sifariş sayı: ${userOrders.size} • Ümumi: ${formatAzn(userOrders.sumOf { it.totalAzn })}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 Text("Şərtlər razılığı: ${if (target.termsAccepted) "Qəbul edilib" else "Qeyd olunmayıb"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -185,6 +189,35 @@ fun AdminCustomersTab(
                             selectedCustomer = target.copy(accountActive = active)
                         }
                     )
+                }
+
+                if (userOrders.isNotEmpty()) {
+                    Text("Sifariş tarixçəsi (${userOrders.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    userOrders.take(10).forEach { ord ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${ord.orderNumber} • ${formatAzn(ord.totalAzn)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(ord.itemsSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                                StatusPill(
+                                    text = com.example.data.OrderStatus.safeFrom(ord.status).az,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text("Bu müştərinin hələ sifarişi yoxdur.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Text("Müştəriyə mesaj / bildiriş göndər", style = MaterialTheme.typography.titleSmall)

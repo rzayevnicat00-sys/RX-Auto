@@ -1,7 +1,9 @@
 package com.example.data
 
+import android.content.ContentResolver
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.google.firebase.Firebase
@@ -14,6 +16,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -26,7 +29,8 @@ import java.util.UUID
 class AdminRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-    private val storage: FirebaseStorage = FirebaseStorage.getInstance()
+    private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
+    private val contentResolver: ContentResolver? = null
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Google authentication required.")
@@ -50,23 +54,63 @@ class AdminRepository(
             throw error
         }
 
-    suspend fun resolveStaffRole(uid: String): AdminRole {
+    suspend fun resolveStaffAccess(uid: String, forceRefreshToken: Boolean = false): Pair<AdminRole, AdminPermissions> {
         val user = auth.currentUser
         if (user != null && user.isEmailVerified && user.email.equals(RxAutoRepository.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true)) {
-            return AdminRole.SUPER_ADMIN
+            return AdminRole.SUPER_ADMIN to AdminPermissions.allGranted()
         }
         return try {
+            // 1. Check real server-side Firebase Custom Claims first (handles revocation immediately).
+            if (user != null) {
+                try {
+                    val claims = user.getIdToken(forceRefreshToken).await().claims
+                    val claimActive = claims["activeAdmin"] as? Boolean
+                    if (claimActive == false) {
+                        return AdminRole.NONE to AdminPermissions()
+                    }
+                    if (claimActive == true) {
+                        val claimRole = AdminRole.safeFrom(claims["role"] as? String)
+                        if (claimRole.isStaff) {
+                            @Suppress("UNCHECKED_CAST")
+                            val claimPerms = claims["permissions"] as? Map<String, Any?>
+                            return claimRole to AdminPermissions.fromMap(claimPerms, claimRole)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Fall through to Firestore allowlist check when claims are not minted yet.
+                }
+            }
+            // 2. Fallback to Firestore admins/{uid} allowlist document.
             val snap = db.collection("admins").document(uid).get().await()
-            if (!snap.exists()) return AdminRole.NONE
+            if (!snap.exists()) return AdminRole.NONE to AdminPermissions()
             val active = snap.getBoolean("activeAdmin") ?: false
-            if (!active) return AdminRole.NONE
-            AdminRole.safeFrom(snap.getString("role"))
+            if (!active) return AdminRole.NONE to AdminPermissions()
+            val role = AdminRole.safeFrom(snap.getString("role"))
+            @Suppress("UNCHECKED_CAST")
+            val permsMap = snap.get("permissions") as? Map<String, Any?>
+            role to AdminPermissions.fromMap(permsMap, role)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            AdminRole.NONE
+            AdminRole.NONE to AdminPermissions()
         }
     }
+
+    fun observeAdminDocChanges(uid: String): Flow<Long> = flow {
+        requireUid()
+        emitAll(
+            db.collection("admins").document(uid)
+                .snapshots()
+                .map { snap -> snap.getTimestamp("updatedAt")?.seconds ?: 0L }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                }
+        )
+    }
+
+    suspend fun resolveStaffRole(uid: String): AdminRole = resolveStaffAccess(uid).first
 
     suspend fun logAccessAttempt(outcome: String, role: AdminRole) {
         val uid = auth.currentUser?.uid ?: return
@@ -282,6 +326,19 @@ class AdminRepository(
         )
     }
 
+    fun observeProductCosts(): Flow<Map<String, ProductCost>> = flow {
+        val uid = requireUid()
+        emitAll(
+            db.collection("productCosts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ProductCost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .associateBy { it.productId.ifBlank { it.id } }
+                }
+                .logAndRethrow(uid, OperationType.LIST, "productCosts")
+        )
+    }
+
     fun observeOrders(): Flow<List<Order>> = flow {
         val uid = requireUid()
         emitAll(
@@ -353,10 +410,33 @@ class AdminRepository(
     suspend fun uploadStorageImage(uri: Uri, folder: String, nameHint: String): Result<String> = try {
         requireUid()
         val safeFolder = folder.trim().lowercase().takeIf { it in listOf("products", "brands", "campaigns") } ?: "products"
+        val maxBytes = if (safeFolder == "brands") 2L * 1024L * 1024L else 5L * 1024L * 1024L
+        val allowedMimes = setOf("image/jpeg", "image/png", "image/webp")
+        val mimeType = contentResolver?.getType(uri)?.lowercase() ?: "image/jpeg"
+        require(mimeType in allowedMimes) {
+            "Yalnız JPEG, PNG və ya WebP şəkil formatları qəbul edilir."
+        }
+        contentResolver?.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    val fileSize = cursor.getLong(sizeIndex)
+                    require(fileSize in 1 until maxBytes) {
+                        "Fayl ölçüsü ${maxBytes / (1024 * 1024)} MB limitini aşır."
+                    }
+                }
+            }
+        }
+        val ext = when (mimeType) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> "jpg"
+        }
         val safeHint = nameHint.trim().uppercase().replace(Regex("[^A-Z0-9_\\-]"), "").ifEmpty { "ITEM" }.take(32)
-        val path = "$safeFolder/${safeHint}_${UUID.randomUUID().toString().take(8)}.jpg"
+        val path = "$safeFolder/${safeHint}_${UUID.randomUUID().toString().take(8)}.$ext"
         val ref = storage.reference.child(path)
-        ref.putFile(uri).await()
+        val metadata = StorageMetadata.Builder().setContentType(mimeType).build()
+        ref.putFile(uri, metadata).await()
         val downloadUrl = ref.downloadUrl.await().toString()
         require(downloadUrl.startsWith("https://")) { "Təhlükəsiz HTTPS linki alınmadı" }
         Result.success(downloadUrl)
@@ -367,7 +447,12 @@ class AdminRepository(
     }
 
     // --- Product & Inventory Mutations ---
-    suspend fun saveProduct(role: AdminRole, product: Product): Result<Unit> {
+    suspend fun saveProduct(
+        role: AdminRole,
+        product: Product,
+        costPriceAzn: Double? = null,
+        canWriteCost: Boolean = false
+    ): Result<Unit> {
         val isNew = product.id.isBlank()
         val safeSku = product.sku.trim().uppercase().replace(Regex("[^A-Z0-9_\\-]"), "")
         val docRef = if (isNew) {
@@ -388,10 +473,19 @@ class AdminRepository(
             val discount = product.discountAzn.coerceIn(0.0, price)
             val stock = product.stockQty.coerceIn(0L, 100000L)
             val threshold = product.lowStockThreshold.coerceIn(0L, 10000L)
+            val effectiveStatus = ProductStatus.deriveFromStock(
+                product.productStatus, stock, threshold, product.activeProduct
+            )
+            val activeFlag = effectiveStatus != ProductStatus.ARCHIVED
+            val branchStocks = product.branchStocks.toMutableMap()
+            if (product.branchId.isNotBlank() && branchStocks.isEmpty()) {
+                branchStocks[product.branchId.trim()] = stock
+            }
             val payload = mutableMapOf<String, Any>(
                 "name" to product.name.trim().take(140),
                 "brand" to product.brand.trim().take(80),
                 "sku" to safeSku.take(64),
+                "oemNumber" to product.oemNumber.trim().take(80),
                 "category" to product.category.trim().ifEmpty { "ENGINE_OIL" }.take(60),
                 "viscosity" to product.viscosity.trim().uppercase().take(24),
                 "packageSize" to product.packageSize.trim().ifEmpty { "4L" }.take(40),
@@ -399,7 +493,11 @@ class AdminRepository(
                 "discountAzn" to discount,
                 "stockQty" to stock,
                 "lowStockThreshold" to threshold,
-                "activeProduct" to product.activeProduct,
+                "activeProduct" to activeFlag,
+                "productStatus" to effectiveStatus.name,
+                "branchId" to product.branchId.trim().take(128),
+                "branchName" to product.branchName.trim().take(120),
+                "branchStocks" to branchStocks.filterKeys { it.isNotBlank() }.mapValues { it.value.coerceIn(0L, 100000L) },
                 "oemApprovals" to product.oemApprovals.trim().take(240),
                 "aceaSpec" to product.aceaSpec.trim().take(60),
                 "apiSpec" to product.apiSpec.trim().take(60),
@@ -420,6 +518,16 @@ class AdminRepository(
                 docRef.update(payload).await()
                 appendAuditLog(role, "UPDATE_PRODUCT", "products", docRef.id, "${product.brand} ${product.name} ($safeSku)")
             }
+            if (canWriteCost && costPriceAzn != null && costPriceAzn >= 0.0) {
+                db.collection("productCosts").document(docRef.id).set(
+                    mapOf(
+                        "productId" to docRef.id,
+                        "costPriceAzn" to costPriceAzn.coerceIn(0.0, 50000.0),
+                        "updatedByEmail" to actorEmail().take(180),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -433,9 +541,16 @@ class AdminRepository(
         val docRef = db.collection("products").document(product.id)
         return try {
             requireUid()
+            val nextStatus = ProductStatus.deriveFromStock(
+                currentStatusRaw = if (active) ProductStatus.ON_SALE.name else ProductStatus.ARCHIVED.name,
+                stockQty = product.stockQty,
+                threshold = product.lowStockThreshold,
+                activeProduct = active
+            )
             docRef.update(
                 mapOf(
                     "activeProduct" to active,
+                    "productStatus" to nextStatus.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -475,43 +590,86 @@ class AdminRepository(
         product: Product,
         movementType: String,
         deltaOrTargetQty: Long,
-        note: String
+        note: String,
+        branchId: String = ""
     ): Result<Long> {
         val prodRef = db.collection("products").document(product.id)
         val movRef = db.collection("stockMovements").document()
+        val email = actorEmail().take(180)
         return try {
             requireUid()
-            val prevQty = product.stockQty.coerceAtLeast(0L)
-            val newQty = when (movementType) {
-                "IN" -> (prevQty + deltaOrTargetQty.coerceAtLeast(0L)).coerceAtMost(100000L)
-                "OUT" -> (prevQty - deltaOrTargetQty.coerceAtLeast(0L)).coerceAtLeast(0L)
-                else -> deltaOrTargetQty.coerceIn(0L, 100000L)
-            }
-            val actualDelta = newQty - prevQty
-            val batch = db.batch()
-            batch.update(
-                prodRef,
-                mapOf(
-                    "stockQty" to newQty,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val resultQty = db.runTransaction { tx ->
+                val snap = tx.get(prodRef)
+                check(snap.exists()) { "Məhsul tapılmadı" }
+                val prevTotal = (snap.getLong("stockQty") ?: 0L).coerceAtLeast(0L)
+                val threshold = (snap.getLong("lowStockThreshold") ?: 5L).coerceAtLeast(0L)
+                val isActive = snap.getBoolean("activeProduct") ?: true
+                val currentStatus = snap.getString("productStatus") ?: ProductStatus.ON_SALE.name
+                val cleanBranchId = branchId.trim()
+
+                @Suppress("UNCHECKED_CAST")
+                val rawBranchStocks = snap.get("branchStocks") as? Map<String, Any?>
+                val branchStocks = mutableMapOf<String, Long>()
+                rawBranchStocks?.forEach { (k, v) ->
+                    val num = (v as? Number)?.toLong()?.coerceIn(0L, 100000L)
+                    if (k.isNotBlank() && num != null) branchStocks[k] = num
+                }
+
+                val newTotal: Long = if (cleanBranchId.isNotBlank()) {
+                    val prevBranch = branchStocks[cleanBranchId] ?: if (branchStocks.isEmpty()) prevTotal else 0L
+                    val nextBranch = when (movementType) {
+                        "IN" -> (prevBranch + deltaOrTargetQty.coerceAtLeast(0L)).coerceAtMost(100000L)
+                        "OUT" -> (prevBranch - deltaOrTargetQty.coerceAtLeast(0L)).coerceAtLeast(0L)
+                        else -> deltaOrTargetQty.coerceIn(0L, 100000L)
+                    }
+                    branchStocks[cleanBranchId] = nextBranch
+                    branchStocks.values.sum().coerceIn(0L, 100000L)
+                } else {
+                    when (movementType) {
+                        "IN" -> (prevTotal + deltaOrTargetQty.coerceAtLeast(0L)).coerceAtMost(100000L)
+                        "OUT" -> (prevTotal - deltaOrTargetQty.coerceAtLeast(0L)).coerceAtLeast(0L)
+                        else -> deltaOrTargetQty.coerceIn(0L, 100000L)
+                    }
+                }
+                val actualDelta = newTotal - prevTotal
+                val nextStatus = ProductStatus.deriveFromStock(currentStatus, newTotal, threshold, isActive).name
+
+                tx.update(
+                    prodRef,
+                    mapOf(
+                        "stockQty" to newTotal,
+                        "productStatus" to nextStatus,
+                        "branchStocks" to branchStocks,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
+                val safeType = if (movementType in listOf("IN", "OUT", "ADJUST", "SALE", "RETURN", "ARCHIVE")) movementType else "ADJUST"
+                val movement = mutableMapOf<String, Any>(
+                    "productId" to product.id,
+                    "productName" to (snap.getString("name") ?: product.name).take(140),
+                    "sku" to (snap.getString("sku") ?: product.sku).take(64),
+                    "movementType" to safeType,
+                    "deltaQty" to actualDelta,
+                    "previousQty" to prevTotal,
+                    "newQty" to newTotal,
+                    "actorEmail" to email,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanBranchId.isNotBlank()) movement["branchId"] = cleanBranchId.take(128)
+                if (note.isNotBlank()) movement["note"] = note.trim().take(300)
+                tx.set(movRef, movement)
+                prevTotal to newTotal
+            }.await()
+
+            val branchSuffix = if (branchId.isNotBlank()) " [filial: $branchId]" else ""
+            appendAuditLog(
+                role,
+                "STOCK_$movementType",
+                "products",
+                product.id,
+                "${product.sku}: ${resultQty.first} -> ${resultQty.second}$branchSuffix ($note)"
             )
-            val movement = mutableMapOf<String, Any>(
-                "productId" to product.id,
-                "productName" to product.name.take(140),
-                "sku" to product.sku.take(64),
-                "movementType" to (if (movementType in listOf("IN", "OUT", "ADJUST", "ARCHIVE")) movementType else "ADJUST"),
-                "deltaQty" to actualDelta,
-                "previousQty" to prevQty,
-                "newQty" to newQty,
-                "actorEmail" to actorEmail().take(180),
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            if (note.isNotBlank()) movement["note"] = note.trim().take(300)
-            batch.set(movRef, movement)
-            batch.commit().await()
-            appendAuditLog(role, "STOCK_$movementType", "products", product.id, "${product.sku}: $prevQty -> $newQty ($note)")
-            Result.success(newQty)
+            Result.success(resultQty.second)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -769,7 +927,7 @@ class AdminRepository(
         }
     }
 
-    // --- Orders ---
+    // --- Orders (with atomic Firestore stock deduction/restoration transaction) ---
     suspend fun updateOrderStatus(
         role: AdminRole,
         order: Order,
@@ -777,18 +935,165 @@ class AdminRepository(
         notifyCustomer: Boolean,
         customMessage: String? = null
     ): Result<Unit> {
-        val docRef = db.collection("orders").document(order.id)
+        val orderRef = db.collection("orders").document(order.id)
+        val email = actorEmail().take(180)
+        val stamp = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.US).format(java.util.Date())
+        val deductStatuses = setOf(
+            OrderStatus.CONFIRMED,
+            OrderStatus.PREPARING,
+            OrderStatus.DELIVERING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.COMPLETED,
+            OrderStatus.COLLECTED
+        )
+        val restoreStatuses = setOf(OrderStatus.CANCELLED, OrderStatus.REFUNDED)
         return try {
             requireUid()
-            val updateMap = mutableMapOf<String, Any>(
-                "status" to newStatus.name,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (newStatus == OrderStatus.COLLECTED || newStatus == OrderStatus.COMPLETED) {
-                updateMap["paymentStatus"] = "PAID_VERIFIED"
-            }
-            docRef.update(updateMap).await()
-            appendAuditLog(role, "ORDER_STATUS_${newStatus.name}", "orders", order.id, "${order.orderNumber}: ${order.status} -> ${newStatus.name}")
+            val stockNote = db.runTransaction { tx ->
+                val orderSnap = tx.get(orderRef)
+                check(orderSnap.exists()) { "Sifariş tapılmadı" }
+                val alreadyDeducted = orderSnap.getBoolean("stockDeducted") ?: false
+                val branchId = orderSnap.getString("branchId").orEmpty()
+                val orderNo = orderSnap.getString("orderNumber") ?: order.orderNumber
+
+                @Suppress("UNCHECKED_CAST")
+                val rawItems = orderSnap.get("items") as? List<Map<String, Any?>> ?: emptyList()
+                val lineItems = rawItems.mapNotNull { m ->
+                    val pid = (m["productId"] as? String)?.trim().orEmpty()
+                    val qty = (m["quantity"] as? Number)?.toLong()?.coerceAtLeast(1L) ?: 0L
+                    if (pid.isNotEmpty() && qty > 0L) Triple(pid, qty, (m["name"] as? String).orEmpty()) else null
+                }
+
+                val shouldDeduct = newStatus in deductStatuses && !alreadyDeducted && lineItems.isNotEmpty()
+                val shouldRestore = newStatus in restoreStatuses && alreadyDeducted && lineItems.isNotEmpty()
+
+                // Firestore transaction rule: ALL reads MUST precede writes.
+                val prodSnaps = if (shouldDeduct || shouldRestore) {
+                    lineItems.map { it.first }.distinct().associateWith { pid ->
+                        tx.get(db.collection("products").document(pid))
+                    }
+                } else emptyMap()
+
+                var nextDeducted = alreadyDeducted
+                var txSummary = ""
+
+                if (shouldDeduct) {
+                    val qtyByProd = lineItems.groupBy { it.first }.mapValues { e -> e.value.sumOf { it.second } }
+                    qtyByProd.forEach { (pid, qty) ->
+                        val pSnap = prodSnaps[pid]
+                        if (pSnap != null && pSnap.exists()) {
+                            val prev = (pSnap.getLong("stockQty") ?: 0L).coerceAtLeast(0L)
+                            val pName = pSnap.getString("name") ?: pid
+                            check(prev >= qty) { "$pName üçün kifayət qədər stok yoxdur (qalıq: $prev, tələb: $qty)" }
+                            val next = prev - qty
+                            val threshold = (pSnap.getLong("lowStockThreshold") ?: 5L).coerceAtLeast(0L)
+                            val active = pSnap.getBoolean("activeProduct") ?: true
+                            val curStatus = pSnap.getString("productStatus") ?: ProductStatus.ON_SALE.name
+                            @Suppress("UNCHECKED_CAST")
+                            val rawBs = pSnap.get("branchStocks") as? Map<String, Any?>
+                            val bs = mutableMapOf<String, Long>()
+                            rawBs?.forEach { (k, v) ->
+                                (v as? Number)?.toLong()?.let { bs[k] = it.coerceIn(0L, 100000L) }
+                            }
+                            if (branchId.isNotBlank() && bs.containsKey(branchId)) {
+                                bs[branchId] = (bs[branchId]!! - qty).coerceAtLeast(0L)
+                            }
+                            tx.update(
+                                db.collection("products").document(pid),
+                                mapOf(
+                                    "stockQty" to next,
+                                    "productStatus" to ProductStatus.deriveFromStock(curStatus, next, threshold, active).name,
+                                    "branchStocks" to bs,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            val movRef = db.collection("stockMovements").document()
+                            val mov = mutableMapOf<String, Any>(
+                                "productId" to pid,
+                                "productName" to pName.take(140),
+                                "sku" to (pSnap.getString("sku") ?: "SKU").take(64),
+                                "movementType" to "SALE",
+                                "deltaQty" to -qty,
+                                "previousQty" to prev,
+                                "newQty" to next,
+                                "note" to "Sifariş təsdiqi: $orderNo",
+                                "actorEmail" to email,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                            if (branchId.isNotBlank()) mov["branchId"] = branchId.take(128)
+                            tx.set(movRef, mov)
+                        }
+                    }
+                    nextDeducted = true
+                    txSummary = " [stok çıxıldı]"
+                } else if (shouldRestore) {
+                    val qtyByProd = lineItems.groupBy { it.first }.mapValues { e -> e.value.sumOf { it.second } }
+                    qtyByProd.forEach { (pid, qty) ->
+                        val pSnap = prodSnaps[pid]
+                        if (pSnap != null && pSnap.exists()) {
+                            val prev = (pSnap.getLong("stockQty") ?: 0L).coerceAtLeast(0L)
+                            val next = (prev + qty).coerceAtMost(100000L)
+                            val pName = pSnap.getString("name") ?: pid
+                            val threshold = (pSnap.getLong("lowStockThreshold") ?: 5L).coerceAtLeast(0L)
+                            val active = pSnap.getBoolean("activeProduct") ?: true
+                            val curStatus = pSnap.getString("productStatus") ?: ProductStatus.ON_SALE.name
+                            @Suppress("UNCHECKED_CAST")
+                            val rawBs = pSnap.get("branchStocks") as? Map<String, Any?>
+                            val bs = mutableMapOf<String, Long>()
+                            rawBs?.forEach { (k, v) ->
+                                (v as? Number)?.toLong()?.let { bs[k] = it.coerceIn(0L, 100000L) }
+                            }
+                            if (branchId.isNotBlank() && bs.containsKey(branchId)) {
+                                bs[branchId] = (bs[branchId]!! + qty).coerceAtMost(100000L)
+                            }
+                            tx.update(
+                                db.collection("products").document(pid),
+                                mapOf(
+                                    "stockQty" to next,
+                                    "productStatus" to ProductStatus.deriveFromStock(curStatus, next, threshold, active).name,
+                                    "branchStocks" to bs,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            val movRef = db.collection("stockMovements").document()
+                            val mov = mutableMapOf<String, Any>(
+                                "productId" to pid,
+                                "productName" to pName.take(140),
+                                "sku" to (pSnap.getString("sku") ?: "SKU").take(64),
+                                "movementType" to "RETURN",
+                                "deltaQty" to qty,
+                                "previousQty" to prev,
+                                "newQty" to next,
+                                "note" to "Sifariş ləğvi/qaytarma: $orderNo",
+                                "actorEmail" to email,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                            if (branchId.isNotBlank()) mov["branchId"] = branchId.take(128)
+                            tx.set(movRef, mov)
+                        }
+                    }
+                    nextDeducted = false
+                    txSummary = " [stok qaytarıldı]"
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val prevHistory = (orderSnap.get("statusHistory") as? List<String>).orEmpty()
+                val newHistory = (prevHistory + "${newStatus.az} • $stamp • $email").takeLast(50)
+
+                val updateMap = mutableMapOf<String, Any>(
+                    "status" to newStatus.name,
+                    "stockDeducted" to nextDeducted,
+                    "statusHistory" to newHistory,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (newStatus == OrderStatus.COLLECTED || newStatus == OrderStatus.COMPLETED) {
+                    updateMap["paymentStatus"] = "PAID_VERIFIED"
+                }
+                tx.update(orderRef, updateMap)
+                txSummary
+            }.await()
+
+            appendAuditLog(role, "ORDER_STATUS_${newStatus.name}", "orders", order.id, "${order.orderNumber}: ${order.status} -> ${newStatus.name}$stockNote")
             if (notifyCustomer && order.userId.isNotBlank()) {
                 sendNotification(
                     role = role,
@@ -805,7 +1110,7 @@ class AdminRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            handleFirestoreError(e, OperationType.UPDATE, orderRef.path)
             Result.failure(e)
         }
     }
@@ -1236,6 +1541,7 @@ class AdminRepository(
         assignedRole: AdminRole,
         activeAdmin: Boolean,
         permissionsNote: String,
+        permissions: AdminPermissions,
         isExisting: Boolean
     ): Result<Unit> {
         val cleanUid = targetUid.trim()
@@ -1246,6 +1552,10 @@ class AdminRepository(
             require(cleanUid.matches(Regex("^[a-zA-Z0-9_\\-]{4,128}$"))) { "Etibarlı Firebase UID daxil edin" }
             require(assignedRole in AdminRole.assignableRoles) { "Etibarlı rol seçin" }
             require(email.trim().length >= 3 && fullName.trim().isNotEmpty()) { "Ad və e-poçt tələb olunur" }
+            if (email.trim().equals(RxAutoRepository.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) && (!activeAdmin || assignedRole != AdminRole.SUPER_ADMIN)) {
+                error("Əsas Super Admin hesabını deaktiv etmək və ya rolunu endirmək qadağandır")
+            }
+            val effectivePerms = if (assignedRole == AdminRole.SUPER_ADMIN) AdminPermissions.allGranted() else permissions
             val payload = mutableMapOf<String, Any>(
                 "userId" to cleanUid,
                 "email" to email.trim().take(180),
@@ -1253,6 +1563,7 @@ class AdminRepository(
                 "role" to assignedRole.name,
                 "activeAdmin" to activeAdmin,
                 "permissionsNote" to permissionsNote.trim().take(300),
+                "permissions" to effectivePerms.toMap(),
                 "grantedByUid" to actorUid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )

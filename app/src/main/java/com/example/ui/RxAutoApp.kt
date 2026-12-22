@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,15 +67,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.AppPreferences
+import com.example.core.FcmManager
+import com.example.core.RxAutoMessagingService
 import com.example.core.RxStrings
 import com.example.core.ThemeMode
 import com.example.core.UiState
 import com.example.core.signOutUser
 import com.example.data.RxAutoRepository
 import com.example.data.ServiceOffering
+import kotlinx.coroutines.launch
 import com.example.ui.admin.AdminPanelScreen
 import com.example.ui.components.RxBrandLogo
 import com.example.ui.components.RxEmptyState
@@ -157,6 +166,22 @@ fun RxAutoApp(
     var showCartSheet by remember { mutableStateOf(false) }
     var showNotifSheet by remember { mutableStateOf(false) }
     var showAdminScreen by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        scope.launch { FcmManager.syncCurrentToken(context.applicationContext, currentUserId) }
+    }
+    LaunchedEffect(currentUserId) {
+        RxAutoMessagingService.ensureNotificationChannel(context.applicationContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            FcmManager.syncCurrentToken(context.applicationContext, currentUserId)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(bannerMessage) {
@@ -377,7 +402,10 @@ fun RxAutoApp(
                             onCreateTicket = vm::createTicket,
                             onOpenAdminWorkshop = { showAdminScreen = true },
                             onSignOut = {
-                                signOutUser(credentialManager, scope)
+                                scope.launch {
+                                    FcmManager.removeCurrentTokenOnSignOut(context.applicationContext)
+                                    signOutUser(credentialManager, scope)
+                                }
                             }
                         )
                     }

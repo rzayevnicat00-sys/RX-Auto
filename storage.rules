@@ -11,46 +11,106 @@ service firebase.storage {
         request.auth.token.email == 'rzayevnicat00@gmail.com';
     }
 
+    function claimExplicitlyRevoked() {
+      return isSignedIn() &&
+        ('activeAdmin' in request.auth.token) &&
+        request.auth.token.activeAdmin == false;
+    }
+
+    function hasActiveAdminClaim() {
+      return isSignedIn() &&
+        ('activeAdmin' in request.auth.token) &&
+        request.auth.token.activeAdmin == true &&
+        ('role' in request.auth.token) &&
+        request.auth.token.role in [
+          'SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER',
+          'SALES_STAFF', 'WAREHOUSE', 'SERVICE_MANAGER', 'TECHNICIAN', 'SUPPORT_STAFF'
+        ];
+    }
+
+    function adminDoc() {
+      return firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function hasActiveAdminDoc() {
+      return isSignedIn() &&
+        !claimExplicitlyRevoked() &&
+        firestore.exists(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)) &&
+        adminDoc().activeAdmin == true;
+    }
+
     function canManageProducts() {
       return isBootstrapSuperAdmin() || (
-        isSignedIn() &&
-        firestore.exists(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)) &&
-        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.activeAdmin == true &&
-        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE']
+        !claimExplicitlyRevoked() && (
+          (hasActiveAdminClaim() && (
+            request.auth.token.role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'] ||
+            (('permissions' in request.auth.token) && (
+              request.auth.token.permissions.canAddProducts == true ||
+              request.auth.token.permissions.canEditProducts == true
+            ))
+          )) ||
+          (!hasActiveAdminClaim() && hasActiveAdminDoc() && (
+            adminDoc().role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'WAREHOUSE'] ||
+            (('permissions' in adminDoc()) && (
+              adminDoc().permissions.canAddProducts == true ||
+              adminDoc().permissions.canEditProducts == true
+            ))
+          ))
+        )
       );
     }
 
     function canManageCampaigns() {
       return isBootstrapSuperAdmin() || (
-        isSignedIn() &&
-        firestore.exists(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)) &&
-        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.activeAdmin == true &&
-        firestore.get(/databases/ai-studio-android-rxauto-1fb21475-1deb-4a33-8c2a-c8499f422a7b/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER']
+        !claimExplicitlyRevoked() && (
+          (hasActiveAdminClaim() && (
+            request.auth.token.role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER'] ||
+            (('permissions' in request.auth.token) && request.auth.token.permissions.canManageCampaigns == true)
+          )) ||
+          (!hasActiveAdminClaim() && hasActiveAdminDoc() && (
+            adminDoc().role in ['SUPER_ADMIN', 'ADMIN', 'BRANCH_MANAGER', 'MANAGER'] ||
+            (('permissions' in adminDoc()) && adminDoc().permissions.canManageCampaigns == true)
+          ))
+        )
       );
     }
 
-    // Product images uploaded via Admin Panel (strictly images under 5MB)
+    // Strict MIME allowlist blocks SVG/HTML/executable uploads.
+    function isAllowedImageType() {
+      return request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    // Product images uploaded via Admin Panel (JPEG/PNG/WebP under 5MB)
     match /products/{fileName} {
       allow read: if isSignedIn();
-      allow write: if canManageProducts()
+      allow create, update: if canManageProducts()
+        && request.resource != null
+        && request.resource.size > 0
         && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && isAllowedImageType();
+      allow delete: if canManageProducts();
     }
 
-    // Brand logos
+    // Brand logos (JPEG/PNG/WebP under 2MB)
     match /brands/{fileName} {
       allow read: if isSignedIn();
-      allow write: if canManageProducts()
+      allow create, update: if canManageProducts()
+        && request.resource != null
+        && request.resource.size > 0
         && request.resource.size < 2 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && isAllowedImageType();
+      allow delete: if canManageProducts();
     }
 
-    // Campaign banner images
+    // Campaign banner images (JPEG/PNG/WebP under 5MB)
     match /campaigns/{fileName} {
       allow read: if isSignedIn();
-      allow write: if canManageCampaigns()
+      allow create, update: if canManageCampaigns()
+        && request.resource != null
+        && request.resource.size > 0
         && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && isAllowedImageType();
+      allow delete: if canManageCampaigns();
     }
 
     match /{allPaths=**} {

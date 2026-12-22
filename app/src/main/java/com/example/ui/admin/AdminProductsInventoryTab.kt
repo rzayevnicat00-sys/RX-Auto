@@ -58,11 +58,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.UiState
+import com.example.data.AdminPermissions
 import com.example.data.AdminRole
+import com.example.data.Branch
 import com.example.data.Brand
 import com.example.data.CustomCategory
 import com.example.data.Product
 import com.example.data.ProductCategory
+import com.example.data.ProductCost
+import com.example.data.ProductStatus
 import com.example.data.StockMovement
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.RxEmptyState
@@ -72,38 +76,57 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatAzn
 import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusBlue
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusRose
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminProductsTab(
     role: AdminRole,
+    permissions: AdminPermissions,
     productsState: UiState<List<Product>>,
+    productCostsState: UiState<Map<String, ProductCost>>,
     categoriesState: UiState<List<CustomCategory>>,
     brandsState: UiState<List<Brand>>,
+    branchesState: UiState<List<Branch>>,
     isBusy: Boolean,
     onUploadImage: (Uri, String, (String) -> Unit) -> Unit,
-    onSaveProduct: (Product, () -> Unit) -> Unit,
+    onSaveProduct: (Product, Double?, () -> Unit) -> Unit,
     onSetActive: (Product, Boolean) -> Unit,
     onDeleteProduct: (Product) -> Unit,
     onSaveCategory: (String, String, String, String, String, () -> Unit) -> Unit
 ) {
     val products = (productsState as? UiState.Success)?.data.orEmpty()
+    val costMap = (productCostsState as? UiState.Success)?.data.orEmpty()
     val customCats = (categoriesState as? UiState.Success)?.data.orEmpty()
     val brandList = (brandsState as? UiState.Success)?.data.orEmpty()
+    val branches = (branchesState as? UiState.Success)?.data.orEmpty()
+    val canViewCost = role.isSuperAdmin || permissions.canViewCostPrice
+    val canAdd = role.isSuperAdmin || permissions.canAddProducts
+    val canEdit = role.isSuperAdmin || permissions.canEditProducts
+
     var query by remember { mutableStateOf("") }
-    var showArchived by remember { mutableStateOf(true) }
+    var statusFilter by remember { mutableStateOf<ProductStatus?>(null) }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var deletingProduct by remember { mutableStateOf<Product?>(null) }
     var showCategorySheet by remember { mutableStateOf(false) }
 
-    val filtered = remember(products, query, showArchived) {
+    val filtered = remember(products, query, statusFilter) {
         products.filter { p ->
             val q = query.trim().lowercase()
-            val matchQ = q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q) || p.sku.lowercase().contains(q) || p.viscosity.lowercase().contains(q) || p.compatibleVehicles.lowercase().contains(q)
-            val matchActive = showArchived || p.activeProduct
-            matchQ && matchActive
+            val matchQ = q.isEmpty() ||
+                p.name.lowercase().contains(q) ||
+                p.brand.lowercase().contains(q) ||
+                p.sku.lowercase().contains(q) ||
+                p.barcode.lowercase().contains(q) ||
+                p.oemNumber.lowercase().contains(q) ||
+                p.viscosity.lowercase().contains(q) ||
+                p.compatibleVehicles.lowercase().contains(q)
+            val matchStatus = statusFilter == null || p.effectiveStatus() == statusFilter
+            matchQ && matchStatus
         }
     }
 
@@ -118,6 +141,7 @@ fun AdminProductsTab(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { editingProduct = Product() },
+                    enabled = canAdd,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -129,6 +153,7 @@ fun AdminProductsTab(
                 }
                 OutlinedButton(
                     onClick = { showCategorySheet = true },
+                    enabled = canAdd || canEdit,
                     modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Filled.Category, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -141,19 +166,28 @@ fun AdminProductsTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Ad, marka, SKU və ya viskozluq axtar...") },
+                placeholder = { Text("Ad, marka, SKU, OEM, barkod axtar...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(
-                    selected = showArchived,
-                    onClick = { showArchived = !showArchived },
-                    label = { Text(if (showArchived) "Hamısı (${products.size})" else "Yalnız aktiv") }
-                )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = statusFilter == null,
+                        onClick = { statusFilter = null },
+                        label = { Text("Hamısı (${products.size})") }
+                    )
+                }
+                items(ProductStatus.entries) { st ->
+                    FilterChip(
+                        selected = statusFilter == st,
+                        onClick = { statusFilter = if (statusFilter == st) null else st },
+                        label = { Text(st.az) }
+                    )
+                }
             }
         }
 
@@ -170,7 +204,16 @@ fun AdminProductsTab(
                 }
             } else {
                 items(filtered, key = { it.id }) { prod ->
+                val effStatus = prod.effectiveStatus()
                 val low = prod.stockQty <= prod.lowStockThreshold
+                val statusColor = when (effStatus) {
+                    ProductStatus.ON_SALE -> StatusEmerald
+                    ProductStatus.LOW_STOCK -> StatusAmber
+                    ProductStatus.OUT_OF_STOCK -> StatusRose
+                    ProductStatus.PAUSED -> StatusBlue
+                    ProductStatus.ARCHIVED -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val costPrice = if (canViewCost) costMap[prod.id]?.costPriceAzn else null
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -181,33 +224,51 @@ fun AdminProductsTab(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("${prod.brand} — ${prod.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("SKU: ${prod.sku} • ${prod.packageSize} ${if (prod.viscosity.isNotBlank()) "• ${prod.viscosity}" else ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "SKU: ${prod.sku} • ${prod.packageSize}${if (prod.viscosity.isNotBlank()) " • ${prod.viscosity}" else ""}${if (prod.oemNumber.isNotBlank()) " • OEM: ${prod.oemNumber}" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             StatusPill(
-                                text = if (prod.activeProduct) "Aktiv" else "Arxiv",
-                                containerColor = if (prod.activeProduct) StatusEmerald.copy(alpha = 0.16f) else StatusAmber.copy(alpha = 0.16f),
-                                contentColor = if (prod.activeProduct) StatusEmerald else StatusAmber
+                                text = effStatus.az,
+                                containerColor = statusColor.copy(alpha = 0.16f),
+                                contentColor = statusColor
                             )
+                        }
+                        if (prod.branchName.isNotBlank()) {
+                            Text("Filial: ${prod.branchName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (prod.apiSpec.isNotBlank() || prod.aceaSpec.isNotBlank()) {
                             Text("API: ${prod.apiSpec.ifBlank { "—" }} • ACEA: ${prod.aceaSpec.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "${formatAzn(prod.finalPrice())} • Stok: ${prod.stockQty}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (low) StatusRose else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Row {
-                                IconButton(onClick = { editingProduct = prod }) {
-                                    Icon(Icons.Filled.Edit, contentDescription = "Düzəliş et")
-                                }
-                                IconButton(onClick = { onSetActive(prod, !prod.activeProduct) }) {
-                                    Icon(
-                                        if (prod.activeProduct) Icons.Filled.Archive else Icons.Filled.Unarchive,
-                                        contentDescription = if (prod.activeProduct) "Arxivləşdir" else "Aktivləşdir"
+                            Column {
+                                Text(
+                                    "${formatAzn(prod.finalPrice())} • Stok: ${prod.stockQty}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (low) StatusRose else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (costPrice != null && costPrice > 0.0) {
+                                    Text(
+                                        "Maya dəyəri: ${formatAzn(costPrice)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusBlue
                                     )
+                                }
+                            }
+                            Row {
+                                if (canEdit) {
+                                    IconButton(onClick = { editingProduct = prod }) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Düzəliş et")
+                                    }
+                                    IconButton(onClick = { onSetActive(prod, !prod.activeProduct) }) {
+                                        Icon(
+                                            if (prod.activeProduct) Icons.Filled.Archive else Icons.Filled.Unarchive,
+                                            contentDescription = if (prod.activeProduct) "Arxivləşdir" else "Aktivləşdir"
+                                        )
+                                    }
                                 }
                                 if (role.canViewAudit) {
                                     IconButton(onClick = { deletingProduct = prod }) {
@@ -228,12 +289,15 @@ fun AdminProductsTab(
     if (target != null) {
         ProductEditorSheet(
             initial = target,
+            initialCostPrice = if (canViewCost) costMap[target.id]?.costPriceAzn else null,
+            canEditCostPrice = canViewCost,
             customCategories = customCats,
             brands = brandList,
+            branches = branches,
             isBusy = isBusy,
             onUploadImage = onUploadImage,
             onDismiss = { editingProduct = null },
-            onSave = { updated -> onSaveProduct(updated) { editingProduct = null } }
+            onSave = { updated, costVal -> onSaveProduct(updated, costVal) { editingProduct = null } }
         )
     }
 
@@ -284,23 +348,31 @@ fun AdminProductsTab(
 @Composable
 private fun ProductEditorSheet(
     initial: Product,
+    initialCostPrice: Double?,
+    canEditCostPrice: Boolean,
     customCategories: List<CustomCategory>,
     brands: List<Brand>,
+    branches: List<Branch>,
     isBusy: Boolean,
     onUploadImage: (Uri, String, (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (Product) -> Unit
+    onSave: (Product, Double?) -> Unit
 ) {
     var name by remember { mutableStateOf(initial.name) }
     var brand by remember { mutableStateOf(initial.brand) }
     var sku by remember { mutableStateOf(initial.sku) }
+    var barcode by remember { mutableStateOf(initial.barcode) }
+    var oemNumber by remember { mutableStateOf(initial.oemNumber) }
     var category by remember { mutableStateOf(initial.category) }
     var viscosity by remember { mutableStateOf(initial.viscosity) }
     var pkgSize by remember { mutableStateOf(initial.packageSize.ifBlank { "4L" }) }
     var price by remember { mutableStateOf(if (initial.priceAzn > 0) initial.priceAzn.toString() else "") }
     var discount by remember { mutableStateOf(if (initial.discountAzn > 0) initial.discountAzn.toString() else "0") }
+    var costPriceText by remember { mutableStateOf(initialCostPrice?.takeIf { it > 0.0 }?.toString().orEmpty()) }
     var stock by remember { mutableStateOf(initial.stockQty.toString()) }
     var threshold by remember { mutableStateOf(initial.lowStockThreshold.toString()) }
+    var selectedBranchId by remember { mutableStateOf(initial.branchId.ifBlank { branches.firstOrNull { it.activeBranch }?.id.orEmpty() }) }
+    var selectedStatus by remember { mutableStateOf(initial.effectiveStatus()) }
     var apiSpec by remember { mutableStateOf(initial.apiSpec) }
     var aceaSpec by remember { mutableStateOf(initial.aceaSpec) }
     var oem by remember { mutableStateOf(initial.oemApprovals) }
@@ -342,6 +414,10 @@ private fun ProductEditorSheet(
                 OutlinedTextField(brand, { brand = it }, label = { Text("Marka") }, modifier = Modifier.weight(1f))
                 OutlinedTextField(sku, { sku = it.uppercase() }, label = { Text("SKU") }, modifier = Modifier.weight(1f))
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(oemNumber, { oemNumber = it.uppercase() }, label = { Text("OEM nömrəsi") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(barcode, { barcode = it }, label = { Text("Barkod") }, modifier = Modifier.weight(1f))
+            }
             if (brands.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(brands.filter { it.activeBrand }) { b ->
@@ -360,12 +436,46 @@ private fun ProductEditorSheet(
                 OutlinedTextField(pkgSize, { pkgSize = it }, label = { Text("Həcm (4L / 5L)") }, modifier = Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(price, { price = it }, label = { Text("Qiymət (AZN)") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(price, { price = it }, label = { Text("Satış qiyməti (AZN)") }, modifier = Modifier.weight(1f))
                 OutlinedTextField(discount, { discount = it }, label = { Text("Endirim (AZN)") }, modifier = Modifier.weight(1f))
+            }
+            if (canEditCostPrice) {
+                OutlinedTextField(
+                    value = costPriceText,
+                    onValueChange = { costPriceText = it },
+                    label = { Text("Maya dəyəri (AZN) — yalnız səlahiyyətli admin") },
+                    supportingText = { Text("Ayrı təhlükəsiz productCosts kolleksiyasında saxlanılır (müştəri görmür).") },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(stock, { stock = it }, label = { Text("Stok sayı") }, modifier = Modifier.weight(1f))
                 OutlinedTextField(threshold, { threshold = it }, label = { Text("Min. hədd") }, modifier = Modifier.weight(1f))
+            }
+            if (branches.isNotEmpty()) {
+                Text("Məhsulun yerləşdiyi filial", style = MaterialTheme.typography.labelMedium)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(branches) { br ->
+                        FilterChip(
+                            selected = selectedBranchId == br.id,
+                            onClick = { selectedBranchId = br.id },
+                            label = { Text(br.name) }
+                        )
+                    }
+                }
+            }
+            Text("Məhsul statusu", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ProductStatus.entries) { st ->
+                    FilterChip(
+                        selected = selectedStatus == st,
+                        onClick = {
+                            selectedStatus = st
+                            activeProduct = st != ProductStatus.ARCHIVED
+                        },
+                        label = { Text(st.az) }
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(apiSpec, { apiSpec = it }, label = { Text("API standartı") }, modifier = Modifier.weight(1f))
@@ -416,24 +526,38 @@ private fun ProductEditorSheet(
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Məhsul mağazada aktiv olsun", style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = activeProduct, onCheckedChange = { activeProduct = it })
+                Switch(checked = activeProduct, onCheckedChange = {
+                    activeProduct = it
+                    if (!it) selectedStatus = ProductStatus.ARCHIVED
+                    else if (selectedStatus == ProductStatus.ARCHIVED) selectedStatus = ProductStatus.ON_SALE
+                })
             }
             Button(
                 onClick = {
                     val pVal = price.toDoubleOrNull() ?: 0.0
                     val dVal = discount.toDoubleOrNull() ?: 0.0
+                    val stockVal = stock.toLongOrNull() ?: 0L
+                    val chosenBranch = branches.firstOrNull { it.id == selectedBranchId }
+                    val updatedBranchStocks = initial.branchStocks.toMutableMap()
+                    if (selectedBranchId.isNotBlank()) updatedBranchStocks[selectedBranchId] = stockVal
                     onSave(
                         initial.copy(
                             name = name.trim(),
                             brand = brand.trim(),
                             sku = sku.trim().uppercase(),
+                            barcode = barcode.trim(),
+                            oemNumber = oemNumber.trim().uppercase(),
                             category = category,
                             viscosity = viscosity.trim().uppercase(),
                             packageSize = pkgSize.trim().ifEmpty { "4L" },
                             priceAzn = pVal,
                             discountAzn = dVal.coerceAtMost(pVal),
-                            stockQty = stock.toLongOrNull() ?: 0L,
+                            stockQty = stockVal,
                             lowStockThreshold = threshold.toLongOrNull() ?: 5L,
+                            branchId = selectedBranchId,
+                            branchName = chosenBranch?.name ?: initial.branchName,
+                            branchStocks = updatedBranchStocks,
+                            productStatus = selectedStatus.name,
                             apiSpec = apiSpec.trim(),
                             aceaSpec = aceaSpec.trim(),
                             oemApprovals = oem.trim(),
@@ -443,7 +567,8 @@ private fun ProductEditorSheet(
                             imageKey = imageKey,
                             imageUrl = imageUrl.trim(),
                             activeProduct = activeProduct
-                        )
+                        ),
+                        if (canEditCostPrice) costPriceText.toDoubleOrNull() else null
                     )
                 },
                 enabled = !isBusy && !urlInvalid && name.trim().length >= 2 && brand.isNotBlank() && sku.trim().length >= 2,
@@ -458,13 +583,31 @@ private fun ProductEditorSheet(
 fun AdminInventoryTab(
     productsState: UiState<List<Product>>,
     movementsState: UiState<List<StockMovement>>,
+    branchesState: UiState<List<Branch>>,
     isBusy: Boolean,
-    onAdjustStock: (Product, String, Long, String, () -> Unit) -> Unit
+    onAdjustStock: (Product, String, Long, String, String, () -> Unit) -> Unit
 ) {
     val products = (productsState as? UiState.Success)?.data.orEmpty()
     val movements = (movementsState as? UiState.Success)?.data.orEmpty()
-    val lowStock = remember(products) { products.filter { it.stockQty <= it.lowStockThreshold } }
+    val branches = (branchesState as? UiState.Success)?.data.orEmpty()
+    val outOfStock = remember(products) { products.filter { it.stockQty <= 0L } }
+    val lowStock = remember(products) { products.filter { it.stockQty in 1L..it.lowStockThreshold } }
+    var filterMode by remember { mutableStateOf("ALL") } // ALL, ZERO, LOW
+    var branchFilterId by remember { mutableStateOf<String?>(null) }
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
+    val dateFmt = remember { SimpleDateFormat("dd.MM HH:mm", Locale.US) }
+
+    val displayedProducts = remember(products, filterMode, branchFilterId) {
+        products.filter { p ->
+            val modeOk = when (filterMode) {
+                "ZERO" -> p.stockQty <= 0L
+                "LOW" -> p.stockQty in 1L..p.lowStockThreshold
+                else -> true
+            }
+            val branchOk = branchFilterId == null || p.branchId == branchFilterId || p.branchStocks.containsKey(branchFilterId)
+            modeOk && branchOk
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -482,21 +625,61 @@ fun AdminInventoryTab(
             is UiState.Error -> item { RxErrorCard(movementsState.message) }
             else -> Unit
         }
-        item { SectionHeader("Az qalan ehtiyatlar (${lowStock.size})") }
-        if (productsState is UiState.Success && lowStock.isEmpty()) {
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = filterMode == "ALL",
+                        onClick = { filterMode = "ALL" },
+                        label = { Text("Hamısı (${products.size})") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = filterMode == "ZERO",
+                        onClick = { filterMode = "ZERO" },
+                        label = { Text("Stokda yoxdur (${outOfStock.size})") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = filterMode == "LOW",
+                        onClick = { filterMode = "LOW" },
+                        label = { Text("Az qalan (${lowStock.size})") }
+                    )
+                }
+                items(branches, key = { "br_${it.id}" }) { br ->
+                    FilterChip(
+                        selected = branchFilterId == br.id,
+                        onClick = { branchFilterId = if (branchFilterId == br.id) null else br.id },
+                        label = { Text(br.name) }
+                    )
+                }
+            }
+        }
+
+        item { SectionHeader("Anbar qalığı (${displayedProducts.size})") }
+        if (productsState is UiState.Success && displayedProducts.isEmpty()) {
             item {
                 RxEmptyState(
                     icon = Icons.Filled.Inventory2,
-                    title = "Bütün ehtiyatlar normadadır",
-                    description = "Minimum həddən aşağı düşən məhsul yoxdur."
+                    title = "Məhsul tapılmadı",
+                    description = "Seçilmiş filtr üzrə məhsul yoxdur."
                 )
             }
         } else {
-            items(lowStock, key = { "low_${it.id}" }) { p ->
+            items(displayedProducts, key = { "inv_${it.id}" }) { p ->
+                val isZero = p.stockQty <= 0L
+                val isLow = p.stockQty in 1L..p.lowStockThreshold
+                val borderTint = when {
+                    isZero -> StatusRose.copy(alpha = 0.5f)
+                    isLow -> StatusAmber.copy(alpha = 0.5f)
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = StatusRose.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, StatusRose.copy(alpha = 0.4f)),
+                    color = if (isZero) StatusRose.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, borderTint),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -504,52 +687,45 @@ fun AdminInventoryTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Warning, contentDescription = null, tint = StatusRose)
-                            Column {
-                                Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text("Qalıq: ${p.stockQty} / Hədd: ${p.lowStockThreshold}", style = MaterialTheme.typography.bodySmall, color = StatusRose)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (isZero || isLow) {
+                                    Icon(Icons.Filled.Warning, contentDescription = null, tint = if (isZero) StatusRose else StatusAmber, modifier = Modifier.size(16.dp))
+                                }
+                                Text("${p.brand} ${p.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(
+                                "${p.sku} • Cəmi qalıq: ${p.stockQty} / Hədd: ${p.lowStockThreshold}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isZero) StatusRose else if (isLow) StatusAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (p.branchStocks.isNotEmpty()) {
+                                val brSummary = p.branchStocks.entries.joinToString(" • ") { (bId, q) ->
+                                    val bName = branches.firstOrNull { it.id == bId }?.name ?: bId
+                                    "$bName: $q"
+                                }
+                                Text(brSummary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         OutlinedButton(onClick = { selectedProduct = p }, modifier = Modifier.height(48.dp)) {
-                            Text("Əlavə et")
+                            Text("Düzəlt")
                         }
                     }
                 }
             }
         }
 
-        item { SectionHeader("Anbar qalığı və hərəkət") }
-        items(products, key = { "inv_${it.id}" }) { p ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${p.brand} ${p.name}", style = MaterialTheme.typography.titleSmall)
-                        Text("${p.sku} • Qalıq: ${p.stockQty} ədəd", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    OutlinedButton(onClick = { selectedProduct = p }, modifier = Modifier.height(48.dp)) {
-                        Text("Düzəlt")
-                    }
-                }
-            }
-        }
-
-        item { SectionHeader("Stok hərəkəti tarixçəsi") }
-        items(movements.take(25), key = { it.id }) { m ->
+        item { SectionHeader("Stok hərəkəti tarixçəsi (${movements.size})") }
+        items(movements.take(40), key = { it.id }) { m ->
             val color = when (m.movementType) {
-                "IN" -> StatusEmerald
-                "OUT" -> StatusRose
+                "IN", "RETURN" -> StatusEmerald
+                "OUT", "SALE" -> StatusRose
                 else -> StatusAmber
             }
+            val brLabel = m.branchId.takeIf { it.isNotBlank() }?.let { id ->
+                " • " + (branches.firstOrNull { it.id == id }?.name ?: id)
+            }.orEmpty()
+            val dtLabel = m.createdAt?.toDate()?.let { dateFmt.format(it) + " • " }.orEmpty()
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -560,9 +736,18 @@ fun AdminInventoryTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${m.productName} (${m.sku})", style = MaterialTheme.typography.bodyMedium)
-                        Text("${m.previousQty} → ${m.newQty} • ${m.note.ifBlank { m.actorEmail }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("${m.productName} (${m.sku})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            "$dtLabel${m.previousQty} → ${m.newQty}$brLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "${m.note.ifBlank { "Səbəb qeyd olunmayıb" }} • ${m.actorEmail}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     StatusPill(
                         text = "${if (m.deltaQty > 0) "+" else ""}${m.deltaQty} (${m.movementType})",
@@ -580,6 +765,7 @@ fun AdminInventoryTab(
         var movType by remember { mutableStateOf("IN") }
         var qtyText by remember { mutableStateOf("10") }
         var note by remember { mutableStateOf("") }
+        var chosenBranchId by remember { mutableStateOf(prod.branchId.ifBlank { branches.firstOrNull()?.id.orEmpty() }) }
         ModalBottomSheet(onDismissRequest = { selectedProduct = null }) {
             Column(
                 Modifier
@@ -588,19 +774,32 @@ fun AdminInventoryTab(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("${prod.name} — Stok idarəsi", style = MaterialTheme.typography.titleLarge)
-                Text("Cari qalıq: ${prod.stockQty} ədəd", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${prod.name} — Atomik stok idarəsi", style = MaterialTheme.typography.titleLarge)
+                Text("Cari ümumi qalıq: ${prod.stockQty} ədəd", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (branches.isNotEmpty()) {
+                    Text("Filial seçimi", style = MaterialTheme.typography.labelMedium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(branches) { br ->
+                            val bQty = prod.branchStocks[br.id] ?: if (prod.branchStocks.isEmpty()) prod.stockQty else 0L
+                            FilterChip(
+                                selected = chosenBranchId == br.id,
+                                onClick = { chosenBranchId = br.id },
+                                label = { Text("${br.name} ($bQty)") }
+                            )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = movType == "IN", onClick = { movType = "IN" }, label = { Text("Giriş (+)") })
                     FilterChip(selected = movType == "OUT", onClick = { movType = "OUT" }, label = { Text("Çıxış (-)") })
                     FilterChip(selected = movType == "ADJUST", onClick = { movType = "ADJUST" }, label = { Text("Dəqiq say") })
                 }
                 OutlinedTextField(qtyText, { qtyText = it }, label = { Text(if (movType == "ADJUST") "Yeni dəqiq say" else "Miqdar") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(note, { note = it }, label = { Text("Qeyd (məs. Təchizat qaiməsi #12)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(note, { note = it }, label = { Text("Səbəb (məs. Təchizat qaiməsi #12)") }, modifier = Modifier.fillMaxWidth())
                 Button(
                     onClick = {
                         val qty = qtyText.toLongOrNull() ?: return@Button
-                        onAdjustStock(prod, movType, qty, note) { selectedProduct = null }
+                        onAdjustStock(prod, movType, qty, note, chosenBranchId) { selectedProduct = null }
                     },
                     enabled = !isBusy && qtyText.toLongOrNull() != null,
                     modifier = Modifier.fillMaxWidth().height(50.dp)

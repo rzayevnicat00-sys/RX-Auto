@@ -71,6 +71,7 @@ import com.example.data.OilCompatibilityEngine
 import com.example.data.PaymentMethod
 import com.example.data.Product
 import com.example.data.ProductCategory
+import com.example.data.ProductStatus
 import com.example.data.Vehicle
 import com.example.ui.components.BranchPickupStrip
 import com.example.ui.components.CompatibilityBadge
@@ -81,6 +82,8 @@ import com.example.ui.components.RxLoadingBox
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatAzn
 import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusEmerald
+import com.example.ui.theme.StatusRose
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,7 +112,7 @@ fun StoreScreen(
     val primaryVehicle = (vehiclesState as? UiState.Success)?.data?.firstOrNull { it.primaryVehicle }
         ?: (vehiclesState as? UiState.Success)?.data?.firstOrNull()
 
-    val allProducts = (productsState as? UiState.Success)?.data.orEmpty().filter { it.activeProduct }
+    val allProducts = (productsState as? UiState.Success)?.data.orEmpty().filter { it.isVisibleToCustomer() }
     val brands = remember(allProducts, liveBrands) {
         (liveBrands.filter { it.activeBrand }.map { it.name } + allProducts.map { it.brand }).distinct().sorted()
     }
@@ -135,6 +138,8 @@ fun StoreScreen(
                 prod.brand.lowercase().contains(q) ||
                 prod.viscosity.lowercase().contains(q) ||
                 prod.sku.lowercase().contains(q) ||
+                prod.barcode.lowercase().contains(q) ||
+                prod.oemNumber.lowercase().contains(q) ||
                 prod.oemApprovals.lowercase().contains(q) ||
                 prod.compatibleVehicles.lowercase().contains(q)
             val matchesCat = selectedCategoryCode == null || prod.category == selectedCategoryCode
@@ -323,14 +328,25 @@ fun StoreScreen(
                             .clip(MaterialTheme.shapes.large)
                     )
                 }
+                val effectiveStatus = prod.effectiveStatus()
+                val statusTint = when (effectiveStatus) {
+                    ProductStatus.ON_SALE -> StatusEmerald
+                    ProductStatus.LOW_STOCK -> StatusAmber
+                    ProductStatus.OUT_OF_STOCK, ProductStatus.PAUSED, ProductStatus.ARCHIVED -> StatusRose
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(prod.brand.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text("SKU: ${prod.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    StatusPill(
+                        text = effectiveStatus.label(language),
+                        containerColor = statusTint.copy(alpha = 0.16f),
+                        contentColor = statusTint
+                    )
                 }
+                Text("SKU: ${prod.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(prod.name, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
                 Text(formatAzn(prod.finalPrice(), strings.currency), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
 
@@ -346,6 +362,8 @@ fun StoreScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(strings.specifications, style = MaterialTheme.typography.titleMedium)
                         SpecRow(strings.packageSize, prod.packageSize)
+                        if (prod.oemNumber.isNotBlank()) SpecRow("OEM №", prod.oemNumber)
+                        if (prod.barcode.isNotBlank()) SpecRow("Barkod", prod.barcode)
                         if (prod.viscosity.isNotBlank()) SpecRow(strings.viscosity, prod.viscosity)
                         if (prod.aceaSpec.isNotBlank()) SpecRow("ACEA", prod.aceaSpec)
                         if (prod.apiSpec.isNotBlank()) SpecRow("API", prod.apiSpec)
@@ -370,7 +388,7 @@ fun StoreScreen(
                             onAddToCart(prod)
                             detailProduct = null
                         },
-                        enabled = prod.stockQty > 0,
+                        enabled = prod.isOrderable(),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(strings.addToCart)

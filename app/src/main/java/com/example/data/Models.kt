@@ -148,6 +148,36 @@ enum class TicketStatus(val az: String, val en: String, val ru: String) {
     }
 }
 
+enum class ProductStatus(val az: String, val en: String, val ru: String) {
+    ON_SALE("Satışda", "On sale", "В продаже"),
+    LOW_STOCK("Stok azdır", "Low stock", "Мало на складе"),
+    OUT_OF_STOCK("Stokda yoxdur", "Out of stock", "Нет в наличии"),
+    PAUSED("Müvəqqəti dayandırılıb", "Paused", "Приостановлен"),
+    ARCHIVED("Arxivdə", "Archived", "В архиве");
+
+    fun label(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AZ -> az
+        AppLanguage.EN -> en
+        AppLanguage.RU -> ru
+    }
+
+    companion object {
+        fun safeFrom(raw: String?): ProductStatus =
+            entries.firstOrNull { it.name == raw } ?: ON_SALE
+
+        fun deriveFromStock(currentStatusRaw: String, stockQty: Long, threshold: Long, activeProduct: Boolean): ProductStatus {
+            val current = safeFrom(currentStatusRaw)
+            if (!activeProduct || current == ARCHIVED) return ARCHIVED
+            if (current == PAUSED) return PAUSED
+            return when {
+                stockQty <= 0L -> OUT_OF_STOCK
+                stockQty <= threshold -> LOW_STOCK
+                else -> ON_SALE
+            }
+        }
+    }
+}
+
 enum class CompatibilityLevel {
     EXACT_OEM_AND_VISCOSITY,
     VISCOSITY_ONLY_VERIFY_OEM,
@@ -217,6 +247,7 @@ data class Product(
     val brand: String = "",
     val sku: String = "",
     val barcode: String = "",
+    val oemNumber: String = "",
     val category: String = "ENGINE_OIL",
     val viscosity: String = "",
     val packageSize: String = "",
@@ -225,6 +256,10 @@ data class Product(
     val stockQty: Long = 0L,
     val lowStockThreshold: Long = 5L,
     val activeProduct: Boolean = true,
+    val productStatus: String = "ON_SALE",
+    val branchId: String = "",
+    val branchName: String = "",
+    val branchStocks: Map<String, Long> = emptyMap(),
     val oemApprovals: String = "",
     val aceaSpec: String = "",
     val apiSpec: String = "",
@@ -238,6 +273,19 @@ data class Product(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun finalPrice(): Double = (priceAzn - discountAzn).coerceAtLeast(0.0)
+
+    fun effectiveStatus(): ProductStatus =
+        ProductStatus.deriveFromStock(productStatus, stockQty, lowStockThreshold, activeProduct)
+
+    fun isVisibleToCustomer(): Boolean {
+        val st = effectiveStatus()
+        return activeProduct && st != ProductStatus.ARCHIVED && st != ProductStatus.PAUSED
+    }
+
+    fun isOrderable(): Boolean {
+        val st = effectiveStatus()
+        return isVisibleToCustomer() && stockQty > 0L && st != ProductStatus.OUT_OF_STOCK
+    }
 }
 
 @Keep
@@ -259,6 +307,16 @@ data class Branch(
 
 @Keep
 @IgnoreExtraProperties
+data class OrderLineItem(
+    val productId: String = "",
+    val sku: String = "",
+    val name: String = "",
+    val quantity: Long = 1L,
+    val unitPriceAzn: Double = 0.0
+)
+
+@Keep
+@IgnoreExtraProperties
 data class Order(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -266,6 +324,7 @@ data class Order(
     val branchId: String = "",
     val branchName: String = "",
     val itemsSummary: String = "",
+    val items: List<OrderLineItem> = emptyList(),
     val itemCount: Long = 1L,
     val subtotalAzn: Double = 0.0,
     val discountAzn: Double = 0.0,
@@ -276,6 +335,8 @@ data class Order(
     val paymentStatus: String = "PENDING_AT_BRANCH",
     val pickupWindow: String = "",
     val status: String = "PENDING",
+    val stockDeducted: Boolean = false,
+    val statusHistory: List<String> = emptyList(),
     val note: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

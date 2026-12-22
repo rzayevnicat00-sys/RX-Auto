@@ -49,6 +49,7 @@ import com.example.data.AdminRole
 import com.example.data.Branch
 import com.example.data.Brand
 import com.example.data.CustomCategory
+import com.example.data.Product
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.RxEmptyState
 import com.example.ui.components.RxErrorCard
@@ -349,10 +350,12 @@ fun AdminBrandsTab(
 fun AdminBranchesTab(
     role: AdminRole,
     branchesState: UiState<List<Branch>>,
+    productsState: UiState<List<Product>>,
     isBusy: Boolean,
     onSaveBranch: (Branch, () -> Unit) -> Unit,
     onDeleteBranch: (Branch) -> Unit
 ) {
+    val allProducts = (productsState as? UiState.Success)?.data.orEmpty()
     var editing by remember { mutableStateOf<Branch?>(null) }
     var deleting by remember { mutableStateOf<Branch?>(null) }
 
@@ -405,6 +408,19 @@ fun AdminBranchesTab(
                                 }
                                 Text("${br.city} • ${br.address}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("${br.phone} • ${br.workingHours} • ${br.serviceBayCount} boksa", style = MaterialTheme.typography.bodySmall)
+                                val branchProds = allProducts.filter { it.branchId == br.id || it.branchStocks.containsKey(br.id) }
+                                val branchUnits = allProducts.sumOf { p ->
+                                    when {
+                                        p.branchStocks.containsKey(br.id) -> p.branchStocks[br.id] ?: 0L
+                                        p.branchId == br.id -> p.stockQty
+                                        else -> 0L
+                                    }
+                                }
+                                Text(
+                                    "Filial stoku: ${branchProds.size} məhsul növü • $branchUnits ədəd",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                     IconButton(onClick = { editing = br }) { Icon(Icons.Filled.Edit, contentDescription = "Düzəliş") }
                                     if (role.isSuperAdmin) {
