@@ -33,10 +33,16 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCartCheckout
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -82,6 +88,7 @@ import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.ThemeMode
 import com.example.data.AdminRepository
+import com.example.data.ErpRepository
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusRose
@@ -112,7 +119,8 @@ fun AdminPanelScreen(
                 AdminViewModel(
                     repository = AdminRepository(db, contentResolver = app.contentResolver),
                     currentUserId = currentUserId,
-                    currentUserEmail = Firebase.auth.currentUser?.email ?: "staff@rxauto.az"
+                    currentUserEmail = Firebase.auth.currentUser?.email ?: "staff@rxauto.az",
+                    erpRepository = ErpRepository(db)
                 )
             }
         }
@@ -151,6 +159,12 @@ fun AdminPanelScreen(
     val systemSettingsState by vm.systemSettings.collectAsStateWithLifecycle()
     val auditState by vm.auditLogs.collectAsStateWithLifecycle()
     val accessState by vm.accessLogs.collectAsStateWithLifecycle()
+    val suppliersState by vm.suppliers.collectAsStateWithLifecycle()
+    val goodsReceiptsState by vm.goodsReceipts.collectAsStateWithLifecycle()
+    val purchaseOrdersState by vm.purchaseOrders.collectAsStateWithLifecycle()
+    val branchTransfersState by vm.branchTransfers.collectAsStateWithLifecycle()
+    val warrantyClaimsState by vm.warrantyClaims.collectAsStateWithLifecycle()
+    val authenticityState by vm.authenticityRecords.collectAsStateWithLifecycle()
 
     LaunchedEffect(message) {
         val m = message
@@ -373,6 +387,49 @@ fun AdminPanelScreen(
                         isBusy = isBusy,
                         onAdjustStock = vm::adjustStock
                     )
+                    AdminSection.SUPPLIERS -> AdminSuppliersTab(
+                        suppliersState = suppliersState,
+                        isBusy = isBusy,
+                        onSaveSupplier = vm::saveSupplier
+                    )
+                    AdminSection.GOODS_RECEIPTS -> AdminGoodsReceiptsTab(
+                        receiptsState = goodsReceiptsState,
+                        suppliersState = suppliersState,
+                        branchesState = branchesState,
+                        productsState = productsState,
+                        isBusy = isBusy,
+                        onCreateReceipt = vm::createGoodsReceipt
+                    )
+                    AdminSection.PURCHASE_ORDERS -> AdminPurchaseOrdersTab(
+                        poState = purchaseOrdersState,
+                        suppliersState = suppliersState,
+                        branchesState = branchesState,
+                        isBusy = isBusy,
+                        onSavePo = vm::savePurchaseOrder,
+                        onUpdatePoStatus = vm::updatePurchaseOrderStatus
+                    )
+                    AdminSection.BRANCH_TRANSFERS -> AdminBranchTransfersTab(
+                        transfersState = branchTransfersState,
+                        branchesState = branchesState,
+                        productsState = productsState,
+                        isBusy = isBusy,
+                        onCreateTransfer = vm::createBranchTransfer
+                    )
+                    AdminSection.WARRANTY_CLAIMS -> AdminWarrantyClaimsTab(
+                        claimsState = warrantyClaimsState,
+                        onUpdateStatus = vm::updateWarrantyClaimStatus
+                    )
+                    AdminSection.AUTHENTICITY -> AdminAuthenticityTab(
+                        recordsState = authenticityState,
+                        isBusy = isBusy,
+                        onSaveRecord = vm::saveAuthenticityRecord
+                    )
+                    AdminSection.ANALYTICS -> AdminAnalyticsAndStaffTab(
+                        ordersState = ordersState,
+                        productCostsState = productCostsState,
+                        bookingsState = bookingsState,
+                        auditState = auditState
+                    )
                     AdminSection.ORDERS -> AdminOrdersTab(
                         ordersState = ordersState,
                         onUpdateOrderStatus = vm::updateOrderStatus,
@@ -482,12 +539,19 @@ private fun AdminSection.iconVector(): ImageVector = when (this) {
     AdminSection.CATEGORIES -> Icons.Filled.Category
     AdminSection.BRANDS -> Icons.Filled.Label
     AdminSection.INVENTORY -> Icons.Filled.Inventory2
+    AdminSection.SUPPLIERS -> Icons.Filled.LocalShipping
+    AdminSection.GOODS_RECEIPTS -> Icons.Filled.Inventory2
+    AdminSection.PURCHASE_ORDERS -> Icons.Filled.ShoppingCartCheckout
+    AdminSection.BRANCH_TRANSFERS -> Icons.Filled.SwapHoriz
     AdminSection.ORDERS -> Icons.Filled.ReceiptLong
+    AdminSection.WARRANTY_CLAIMS -> Icons.Filled.VerifiedUser
+    AdminSection.AUTHENTICITY -> Icons.Filled.QrCode2
     AdminSection.SERVICE -> Icons.Filled.Build
     AdminSection.BRANCHES -> Icons.Filled.Storefront
     AdminSection.CUSTOMERS -> Icons.Filled.People
     AdminSection.CAMPAIGNS -> Icons.Filled.Campaign
     AdminSection.NOTIFICATIONS -> Icons.Filled.Notifications
+    AdminSection.ANALYTICS -> Icons.Filled.Analytics
     AdminSection.REPORTS -> Icons.Filled.Assessment
     AdminSection.TICKETS -> Icons.Filled.SupportAgent
     AdminSection.STAFF -> Icons.Filled.AdminPanelSettings

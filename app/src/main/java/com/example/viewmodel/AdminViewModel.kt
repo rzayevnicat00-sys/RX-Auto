@@ -13,25 +13,32 @@ import com.example.data.AdminRepository
 import com.example.data.AdminRole
 import com.example.data.AppNotification
 import com.example.data.AuditLogEntry
+import com.example.data.AuthenticityRecord
 import com.example.data.BookingStatus
 import com.example.data.Branch
+import com.example.data.BranchTransfer
 import com.example.data.Brand
 import com.example.data.Campaign
 import com.example.data.Coupon
 import com.example.data.CustomCategory
 import com.example.data.EditableServiceOffering
+import com.example.data.ErpRepository
+import com.example.data.GoodsReceipt
 import com.example.data.Order
 import com.example.data.OrderStatus
 import com.example.data.Product
 import com.example.data.ProductCost
+import com.example.data.PurchaseOrder
 import com.example.data.RequestStatus
 import com.example.data.ServiceBooking
 import com.example.data.ServiceRequest
 import com.example.data.StockMovement
+import com.example.data.Supplier
 import com.example.data.SupportTicket
 import com.example.data.SystemSettings
 import com.example.data.TicketStatus
 import com.example.data.UserProfile
+import com.example.data.WarrantyClaim
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,12 +61,19 @@ enum class AdminSection(val titleAz: String) {
     CATEGORIES("Kateqoriyalar"),
     BRANDS("Brendlər"),
     INVENTORY("Anbar & Stok"),
+    SUPPLIERS("Təchizatçılar"),
+    GOODS_RECEIPTS("Mal qəbulu"),
+    PURCHASE_ORDERS("Alış sifarişləri"),
+    BRANCH_TRANSFERS("Filiallararası transfer"),
     ORDERS("Sifariş & Ödəniş"),
+    WARRANTY_CLAIMS("Zəmanət & Qaytarılma"),
+    AUTHENTICITY("Orijinallıq bazası"),
     SERVICE("Servis"),
     BRANCHES("Filiallar"),
     CUSTOMERS("Müştərilər"),
     CAMPAIGNS("Kampaniya & Kupon"),
     NOTIFICATIONS("Bildirişlər"),
+    ANALYTICS("Analitika & Performans"),
     REPORTS("Hesabatlar"),
     TICKETS("Dəstək müraciətləri"),
     STAFF("Admin heyəti"),
@@ -71,7 +85,8 @@ enum class AdminSection(val titleAz: String) {
 class AdminViewModel(
     private val repository: AdminRepository,
     val currentUserId: String,
-    val currentUserEmail: String
+    val currentUserEmail: String,
+    private val erpRepository: ErpRepository? = null
 ) : ViewModel() {
 
     private val _roleResolved = MutableStateFlow(false)
@@ -173,14 +188,23 @@ class AdminViewModel(
         }
         if (role.isSuperAdmin || perms.canAdjustStock || perms.canAddProducts || perms.canEditProducts) {
             add(AdminSection.INVENTORY)
+            add(AdminSection.SUPPLIERS)
+            add(AdminSection.GOODS_RECEIPTS)
+            add(AdminSection.PURCHASE_ORDERS)
+            add(AdminSection.BRANCH_TRANSFERS)
         }
         if (role.isSuperAdmin || perms.canManageOrders) add(AdminSection.ORDERS)
+        if (role.isSuperAdmin || perms.canManageOrders || perms.canManageTickets) add(AdminSection.WARRANTY_CLAIMS)
+        if (role.isSuperAdmin || perms.canAddProducts || perms.canEditProducts || perms.canAdjustStock) add(AdminSection.AUTHENTICITY)
         if (role.isSuperAdmin || perms.canManageService) add(AdminSection.SERVICE)
         if (role.isSuperAdmin || perms.canManageBranches || role.canViewAudit) add(AdminSection.BRANCHES)
         if (role.isSuperAdmin || perms.canViewCustomers) add(AdminSection.CUSTOMERS)
         if (role.isSuperAdmin || perms.canManageCampaigns) add(AdminSection.CAMPAIGNS)
         if (role.canSendNotifications) add(AdminSection.NOTIFICATIONS)
-        if (role.isSuperAdmin || perms.canViewReports) add(AdminSection.REPORTS)
+        if (role.isSuperAdmin || perms.canViewReports) {
+            add(AdminSection.ANALYTICS)
+            add(AdminSection.REPORTS)
+        }
         if (role.isSuperAdmin || perms.canManageTickets) add(AdminSection.TICKETS)
         if (role.canManageStaff) add(AdminSection.STAFF)
         if (role.isSuperAdmin || perms.canManageSettings) add(AdminSection.SETTINGS)
@@ -270,6 +294,24 @@ class AdminViewModel(
             if (role.isStaff) repository.observeSystemSettings() else flowOf(null)
         }
         .toUiState()
+
+    val suppliers: StateFlow<UiState<List<Supplier>>> =
+        roleGatedList({ r, _ -> r.isStaff && erpRepository != null }, { erpRepository?.observeSuppliers() ?: flowOf(emptyList()) })
+
+    val goodsReceipts: StateFlow<UiState<List<GoodsReceipt>>> =
+        roleGatedList({ r, p -> (r.isSuperAdmin || p.canAdjustStock || p.canAddProducts || p.canEditProducts) && erpRepository != null }, { erpRepository?.observeGoodsReceipts() ?: flowOf(emptyList()) })
+
+    val purchaseOrders: StateFlow<UiState<List<PurchaseOrder>>> =
+        roleGatedList({ r, p -> (r.isSuperAdmin || p.canAdjustStock || p.canAddProducts || p.canEditProducts) && erpRepository != null }, { erpRepository?.observePurchaseOrders() ?: flowOf(emptyList()) })
+
+    val branchTransfers: StateFlow<UiState<List<BranchTransfer>>> =
+        roleGatedList({ r, p -> (r.isSuperAdmin || p.canAdjustStock) && erpRepository != null }, { erpRepository?.observeBranchTransfers() ?: flowOf(emptyList()) })
+
+    val warrantyClaims: StateFlow<UiState<List<WarrantyClaim>>> =
+        roleGatedList({ r, p -> (r.isSuperAdmin || p.canManageOrders || p.canManageTickets) && erpRepository != null }, { erpRepository?.observeWarrantyClaims(currentUserId, isStaff = true) ?: flowOf(emptyList()) })
+
+    val authenticityRecords: StateFlow<UiState<List<AuthenticityRecord>>> =
+        roleGatedList({ r, p -> (r.isSuperAdmin || p.canAddProducts || p.canEditProducts || p.canAdjustStock) && erpRepository != null }, { erpRepository?.observeAuthenticityRecords() ?: flowOf(emptyList()) })
 
     private fun runMutation(successMsg: String, block: suspend (AdminRole) -> Result<*>, onDone: (() -> Unit)? = null) {
         registerInteraction()
@@ -480,6 +522,50 @@ class AdminViewModel(
         val res = ReportExporter.exportPdfAndShare(context, o, p, b)
         _message.value = if (res.isSuccess) "PDF hazırlandı: ${res.getOrNull()}" else res.exceptionOrNull()?.localizedMessage
     }
+
+    fun saveSupplier(supplier: Supplier, onDone: () -> Unit) =
+        runMutation("Təchizatçı yadda saxlanıldı", { erpRepository?.saveSupplier(supplier) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) }, onDone)
+
+    fun createGoodsReceipt(
+        supplier: Supplier,
+        branch: Branch,
+        product: Product,
+        quantity: Long,
+        unitCostAzn: Double,
+        invoiceRef: String,
+        note: String,
+        updateCostPrice: Boolean,
+        onDone: () -> Unit
+    ) = runMutation(
+        "Mal qəbulu tamamlandı və stok artırıldı",
+        { erpRepository?.createGoodsReceiptAtomic(supplier, branch, product, quantity, unitCostAzn, invoiceRef, note, updateCostPrice) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) },
+        onDone
+    )
+
+    fun savePurchaseOrder(po: PurchaseOrder, onDone: () -> Unit) =
+        runMutation("Alış sifarişi yadda saxlanıldı", { erpRepository?.savePurchaseOrder(po) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) }, onDone)
+
+    fun updatePurchaseOrderStatus(poId: String, status: String) =
+        runMutation("Alış sifarişi statusu yeniləndi", { erpRepository?.updatePurchaseOrderStatus(poId, status) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) })
+
+    fun createBranchTransfer(
+        product: Product,
+        fromBranch: Branch,
+        toBranch: Branch,
+        quantity: Long,
+        note: String,
+        onDone: () -> Unit
+    ) = runMutation(
+        "Filiallararası transfer tamamlandı",
+        { erpRepository?.createBranchTransferAtomic(product, fromBranch, toBranch, quantity, note) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) },
+        onDone
+    )
+
+    fun updateWarrantyClaimStatus(claimId: String, status: String, note: String) =
+        runMutation("Zəmanət müraciəti yeniləndi", { erpRepository?.updateWarrantyClaimStatus(claimId, status, note) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) })
+
+    fun saveAuthenticityRecord(record: AuthenticityRecord, onDone: () -> Unit) =
+        runMutation("Orijinallıq qeydi yadda saxlanıldı", { erpRepository?.saveAuthenticityRecord(record) ?: Result.failure<Unit>(IllegalStateException("ERP hazır deyil")) }, onDone)
 
     companion object {
         const val SESSION_TIMEOUT_SECONDS = 15 * 60

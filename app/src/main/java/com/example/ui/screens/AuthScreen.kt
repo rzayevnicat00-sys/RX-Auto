@@ -38,11 +38,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,11 +71,15 @@ import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.RxStrings
 import com.example.core.attemptAutoSignIn
+import com.example.core.normalizePhoneToE164
 import com.example.core.onGoogleSignInClicked
+import com.example.core.startPhoneVerification
+import com.example.core.verifySmsCodeAndSignIn
 import com.example.ui.components.RxBrandLogo
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
+import com.google.firebase.auth.PhoneAuthProvider
 import kotlinx.coroutines.delay
 
 @Composable
@@ -102,10 +110,28 @@ fun AuthScreen(
 
     var expandedProviderInfo by remember { mutableStateOf<String?>(null) }
 
+    // Real Firebase Phone Auth SMS OTP state
+    var showPhoneAuthPanel by remember { mutableStateOf(false) }
+    var smsPhoneInput by remember { mutableStateOf("+994 ") }
+    var smsCodeInput by remember { mutableStateOf("") }
+    var smsVerificationId by remember { mutableStateOf<String?>(null) }
+    var smsResendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var smsBusy by remember { mutableStateOf(false) }
+    var smsError by remember { mutableStateOf<String?>(null) }
+    var smsInfo by remember { mutableStateOf<String?>(null) }
+    var smsResendCountdown by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(cooldownSeconds) {
         if (cooldownSeconds > 0) {
             delay(1000L)
             cooldownSeconds -= 1
+        }
+    }
+
+    LaunchedEffect(smsResendCountdown) {
+        if (smsResendCountdown > 0) {
+            delay(1000L)
+            smsResendCountdown -= 1
         }
     }
 
@@ -381,14 +407,215 @@ fun AuthScreen(
                 onToggle = { expandedProviderInfo = if (expandedProviderInfo == "email") null else "email" }
             )
 
-            ProviderStatusCard(
-                icon = Icons.Filled.PhoneAndroid,
-                title = "Telefon nömrəsi və SMS OTP",
-                badge = "SMS provayderi yoxdur",
-                expanded = expandedProviderInfo == "phone",
-                details = "Saxta OTP kodu yaradılmır. Real SMS təsdiqi üçün Firebase Console-da Phone Auth aktivləşdirilməli, SHA-256 imzası və SMS provayder/reCAPTCHA tənzimləmələri tamamlanmalıdır.",
-                onToggle = { expandedProviderInfo = if (expandedProviderInfo == "phone") null else "phone" }
-            )
+            // Real Firebase Phone Authentication (SMS OTP)
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        onClick = { showPhoneAuthPanel = !showPhoneAuthPanel },
+                        color = Color.Transparent,
+                        modifier = Modifier.fillMaxWidth().testTag("auth_phone_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                Icons.Filled.PhoneAndroid,
+                                contentDescription = "Telefon nömrəsi ilə giriş",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text("Telefon nömrəsi və SMS OTP", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                StatusPill(
+                                    text = if (smsVerificationId != null) "Kod göndərildi" else "Firebase Phone Auth",
+                                    containerColor = StatusEmerald.copy(alpha = 0.14f),
+                                    contentColor = StatusEmerald
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showPhoneAuthPanel) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (showPhoneAuthPanel) "Bağla" else "Aç",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (showPhoneAuthPanel) {
+                        Text(
+                            text = "Real SMS kodu Firebase Authentication vasitəsilə göndərilir. Çatdırılma üçün layihənin aktiv olması, Firebase Console-da Phone provayderinin aktivləşdirilməsi, SHA-256 imzası və +994 region icazəsi tələb olunur.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedTextField(
+                            value = smsPhoneInput,
+                            onValueChange = { smsPhoneInput = it; smsError = null },
+                            label = { Text("Mobil nömrə") },
+                            placeholder = { Text("+994 50 123 45 67") },
+                            enabled = !smsBusy && smsVerificationId == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("phone_auth_number_input")
+                        )
+
+                        if (smsVerificationId != null) {
+                            OutlinedTextField(
+                                value = smsCodeInput,
+                                onValueChange = { smsCodeInput = it.filter(Char::isDigit).take(6); smsError = null },
+                                label = { Text("6 rəqəmli SMS kodu") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("phone_auth_otp_input")
+                            )
+                        }
+
+                        if (smsInfo != null) {
+                            Text(smsInfo.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatusEmerald)
+                        }
+                        if (smsError != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = smsError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        if (smsVerificationId == null) {
+                            Button(
+                                onClick = {
+                                    val normalized = normalizePhoneToE164(smsPhoneInput)
+                                    if (isRegisterMode) {
+                                        onSavePendingRegistration(fullName, normalized, termsAccepted)
+                                    }
+                                    smsBusy = true
+                                    smsError = null
+                                    smsInfo = null
+                                    startPhoneVerification(
+                                        context = context,
+                                        phoneNumberE164 = normalized,
+                                        scope = scope,
+                                        onCodeSent = { verId, token ->
+                                            smsBusy = false
+                                            smsVerificationId = verId
+                                            smsResendToken = token
+                                            smsResendCountdown = 60
+                                            smsInfo = "Təsdiq kodu $normalized nömrəsinə göndərildi."
+                                        },
+                                        onInstantSuccess = {
+                                            smsBusy = false
+                                            onAuthSuccess()
+                                        },
+                                        onError = { msg ->
+                                            smsBusy = false
+                                            smsError = msg
+                                        }
+                                    )
+                                },
+                                enabled = !smsBusy && smsPhoneInput.filter(Char::isDigit).length >= 9 && registerReady,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("phone_auth_send_button")
+                            ) {
+                                if (smsBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                } else {
+                                    Text("SMS təsdiq kodu göndər")
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    val verId = smsVerificationId ?: return@Button
+                                    smsBusy = true
+                                    smsError = null
+                                    verifySmsCodeAndSignIn(
+                                        verificationId = verId,
+                                        smsCode = smsCodeInput,
+                                        scope = scope,
+                                        onSuccess = {
+                                            smsBusy = false
+                                            onAuthSuccess()
+                                        },
+                                        onError = { msg ->
+                                            smsBusy = false
+                                            smsError = msg
+                                        }
+                                    )
+                                },
+                                enabled = !smsBusy && smsCodeInput.length == 6,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("phone_auth_verify_button")
+                            ) {
+                                if (smsBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                } else {
+                                    Text("Kodu təsdiqlə və daxil ol")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        smsVerificationId = null
+                                        smsCodeInput = ""
+                                        smsInfo = null
+                                        smsError = null
+                                    },
+                                    enabled = !smsBusy
+                                ) {
+                                    Text("Nömrəni dəyiş")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val normalized = normalizePhoneToE164(smsPhoneInput)
+                                        smsBusy = true
+                                        smsError = null
+                                        startPhoneVerification(
+                                            context = context,
+                                            phoneNumberE164 = normalized,
+                                            resendToken = smsResendToken,
+                                            scope = scope,
+                                            onCodeSent = { verId, token ->
+                                                smsBusy = false
+                                                smsVerificationId = verId
+                                                smsResendToken = token
+                                                smsResendCountdown = 60
+                                                smsInfo = "Yeni təsdiq kodu göndərildi."
+                                            },
+                                            onInstantSuccess = {
+                                                smsBusy = false
+                                                onAuthSuccess()
+                                            },
+                                            onError = { msg ->
+                                                smsBusy = false
+                                                smsError = msg
+                                            }
+                                        )
+                                    },
+                                    enabled = !smsBusy && smsResendCountdown == 0,
+                                    modifier = Modifier.testTag("phone_auth_resend_button")
+                                ) {
+                                    Text(if (smsResendCountdown > 0) "Yenidən ($smsResendCountdown s)" else "Yenidən göndər")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             ProviderStatusCard(
                 icon = Icons.Filled.Security,

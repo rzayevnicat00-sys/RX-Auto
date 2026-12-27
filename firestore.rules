@@ -590,6 +590,114 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMaintenanceReminder(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        isOptionalString(data, 'vehicleId', 128) &&
+        data.vehicleLabel is string && data.vehicleLabel.size() >= 2 && data.vehicleLabel.size() <= 140 &&
+        isOptionalString(data, 'lastOilChangeDate', 32) &&
+        data.lastOilChangeMileageKm is number && data.lastOilChangeMileageKm >= 0 && data.lastOilChangeMileageKm <= 5000000 &&
+        data.intervalKm is number && data.intervalKm >= 1000 && data.intervalKm <= 50000 &&
+        data.currentMileageKm is number && data.currentMileageKm >= 0 && data.currentMileageKm <= 5000000 &&
+        isOptionalString(data, 'oilSpecUsed', 120) &&
+        isOptionalString(data, 'notes', 400) &&
+        data.reminderEnabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuthenticityRecord(data) {
+      return data.serialCode is string && data.serialCode.size() >= 4 && data.serialCode.size() <= 128 &&
+        isOptionalString(data, 'productSku', 64) &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 140 &&
+        isOptionalString(data, 'brand', 80) &&
+        isOptionalString(data, 'batchNumber', 64) &&
+        data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 120 &&
+        isOptionalString(data, 'manufactureDate', 32) &&
+        isOptionalString(data, 'originCountry', 80) &&
+        data.verifiedAuthentic is bool &&
+        data.verificationCount is number && data.verificationCount >= 0 && data.verificationCount <= 10000000 &&
+        isOptionalString(data, 'createdByEmail', 180) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSupplier(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isOptionalString(data, 'contactPerson', 100) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'brandsSupplied', 240) &&
+        isOptionalString(data, 'paymentTerms', 160) &&
+        data.activeSupplier is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGoodsReceipt(data) {
+      return data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+        data.supplierId is string && data.supplierId.size() <= 128 &&
+        data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 120 &&
+        data.branchId is string && data.branchId.size() <= 128 &&
+        data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 120 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 140 &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 64 &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 100000 &&
+        data.unitCostAzn is number && data.unitCostAzn >= 0 && data.unitCostAzn <= 50000 &&
+        data.totalCostAzn is number && data.totalCostAzn >= 0 && data.totalCostAzn <= 5000000 &&
+        isOptionalString(data, 'invoiceRef', 80) &&
+        isOptionalString(data, 'note', 300) &&
+        data.actorEmail is string && data.actorEmail.size() <= 180 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPurchaseOrder(data) {
+      return data.poNumber is string && data.poNumber.size() >= 3 && data.poNumber.size() <= 40 &&
+        data.supplierId is string && data.supplierId.size() <= 128 &&
+        data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 120 &&
+        data.branchId is string && data.branchId.size() <= 128 &&
+        data.branchName is string && data.branchName.size() <= 120 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 800 &&
+        data.totalCostAzn is number && data.totalCostAzn >= 0 && data.totalCostAzn <= 5000000 &&
+        isOptionalString(data, 'expectedDate', 32) &&
+        data.status in ['DRAFT', 'ORDERED', 'RECEIVED', 'CANCELLED'] &&
+        isOptionalString(data, 'note', 300) &&
+        data.actorEmail is string && data.actorEmail.size() <= 180 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBranchTransfer(data) {
+      return data.transferNumber is string && data.transferNumber.size() >= 3 && data.transferNumber.size() <= 40 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 140 &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 64 &&
+        data.fromBranchId is string && data.fromBranchId.size() >= 1 && data.fromBranchId.size() <= 128 &&
+        data.fromBranchName is string && data.fromBranchName.size() >= 2 && data.fromBranchName.size() <= 120 &&
+        data.toBranchId is string && data.toBranchId.size() >= 1 && data.toBranchId.size() <= 128 &&
+        data.toBranchName is string && data.toBranchName.size() >= 2 && data.toBranchName.size() <= 120 &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 100000 &&
+        data.status in ['COMPLETED', 'CANCELLED'] &&
+        isOptionalString(data, 'note', 300) &&
+        data.actorEmail is string && data.actorEmail.size() <= 180 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidWarrantyClaim(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+        data.userEmail is string && data.userEmail.size() <= 180 &&
+        data.claimNumber is string && data.claimNumber.size() >= 3 && data.claimNumber.size() <= 40 &&
+        isOptionalString(data, 'orderNumber', 48) &&
+        isOptionalString(data, 'productSku', 64) &&
+        isOptionalString(data, 'productName', 140) &&
+        data.claimType in ['RETURN', 'WARRANTY', 'DEFECT'] &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 1000 &&
+        data.status in ['OPEN', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'RESOLVED'] &&
+        isOptionalString(data, 'resolutionNote', 600) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // 4. Collection rules
 
     // Admin accounts allowlist (SUPER_ADMIN only can create/edit/deactivate admins)
@@ -837,6 +945,22 @@ service cloud.firestore {
           isValidFcmToken(incoming());
         allow delete: if isValidId(userId) && isValidId(tokenId) && isOwner(userId);
       }
+
+      // Oil change & maintenance reminders (owner read/write, staff read)
+      match /maintenanceReminders/{reminderId} {
+        allow get: if isValidId(userId) && isValidId(reminderId) && (isOwner(userId) || isAnyStaff());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAnyStaff());
+        allow create: if isValidId(userId) && isValidId(reminderId) && isOwner(userId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'vehicleLabel', 'lastOilChangeMileageKm', 'intervalKm', 'currentMileageKm', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'vehicleId', 'vehicleLabel', 'lastOilChangeDate', 'lastOilChangeMileageKm', 'intervalKm', 'currentMileageKm', 'oilSpecUsed', 'notes', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          isValidMaintenanceReminder(incoming());
+        allow update: if isValidId(userId) && isValidId(reminderId) && isOwner(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidMaintenanceReminder(incoming());
+        allow delete: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+      }
     }
 
     // Store catalog
@@ -1056,6 +1180,91 @@ service cloud.firestore {
         isValidCoupon(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(couponId) && isAdmin();
+    }
+
+    // Product authenticity serial/QR records (signed-in users may GET exact code only, NO list scraping)
+    match /authenticityRecords/{codeId} {
+      allow get: if isValidId(codeId) && isSignedIn();
+      allow list: if canManageProducts() || isAdmin();
+      allow create: if isValidId(codeId) && (canManageProducts() || isAdmin()) &&
+        incoming().keys().hasAll(['serialCode', 'productName', 'supplierName', 'verifiedAuthentic', 'verificationCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['serialCode', 'productSku', 'productName', 'brand', 'batchNumber', 'supplierName', 'manufactureDate', 'originCountry', 'verifiedAuthentic', 'verificationCount', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+        isValidAuthenticityRecord(incoming());
+      allow update: if isValidId(codeId) && isValidAuthenticityRecord(incoming()) &&
+        incoming().createdAt == existing().createdAt && (
+          canManageProducts() || isAdmin() ||
+          (isSignedIn() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verificationCount', 'updatedAt']) &&
+            incoming().verificationCount == existing().verificationCount + 1)
+        );
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    // ERP Suppliers (staff only)
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && (canManageProducts() || canAdjustStock() || isAdmin());
+      allow list: if canManageProducts() || canAdjustStock() || isAdmin();
+      allow create: if isValidId(supplierId) && (canManageProducts() || isAdmin()) &&
+        incoming().keys().hasAll(['name', 'activeSupplier', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'contactPerson', 'phone', 'email', 'brandsSupplied', 'paymentTerms', 'activeSupplier', 'createdAt', 'updatedAt']) &&
+        isValidSupplier(incoming());
+      allow update: if isValidId(supplierId) && (canManageProducts() || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        isValidSupplier(incoming());
+      allow delete: if isValidId(supplierId) && isSuperAdmin();
+    }
+
+    // ERP Goods Receipts (append-only stock IN records)
+    match /goodsReceipts/{receiptId} {
+      allow get: if isValidId(receiptId) && (canAdjustStock() || isAdmin());
+      allow list: if canAdjustStock() || isAdmin();
+      allow create: if isValidId(receiptId) && (canAdjustStock() || isAdmin()) &&
+        incoming().keys().hasAll(['receiptNumber', 'supplierId', 'supplierName', 'branchId', 'branchName', 'productId', 'productName', 'sku', 'quantity', 'unitCostAzn', 'totalCostAzn', 'actorEmail', 'createdAt']) &&
+        incoming().keys().hasOnly(['receiptNumber', 'supplierId', 'supplierName', 'branchId', 'branchName', 'productId', 'productName', 'sku', 'quantity', 'unitCostAzn', 'totalCostAzn', 'invoiceRef', 'note', 'actorEmail', 'createdAt']) &&
+        isValidGoodsReceipt(incoming());
+      allow update, delete: if false;
+    }
+
+    // ERP Purchase Orders
+    match /purchaseOrders/{poId} {
+      allow get: if isValidId(poId) && (canAdjustStock() || isAdmin());
+      allow list: if canAdjustStock() || isAdmin();
+      allow create: if isValidId(poId) && (canAdjustStock() || isAdmin()) &&
+        incoming().keys().hasAll(['poNumber', 'supplierId', 'supplierName', 'branchId', 'branchName', 'itemsSummary', 'totalCostAzn', 'status', 'actorEmail', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['poNumber', 'supplierId', 'supplierName', 'branchId', 'branchName', 'itemsSummary', 'totalCostAzn', 'expectedDate', 'status', 'note', 'actorEmail', 'createdAt', 'updatedAt']) &&
+        isValidPurchaseOrder(incoming());
+      allow update: if isValidId(poId) && (canAdjustStock() || isAdmin()) &&
+        incoming().createdAt == existing().createdAt &&
+        isValidPurchaseOrder(incoming());
+      allow delete: if isValidId(poId) && isAdmin();
+    }
+
+    // ERP Branch Transfers (append-only stock movements across branches)
+    match /branchTransfers/{transferId} {
+      allow get: if isValidId(transferId) && (canAdjustStock() || isAdmin());
+      allow list: if canAdjustStock() || isAdmin();
+      allow create: if isValidId(transferId) && (canAdjustStock() || isAdmin()) &&
+        incoming().keys().hasAll(['transferNumber', 'productId', 'productName', 'sku', 'fromBranchId', 'fromBranchName', 'toBranchId', 'toBranchName', 'quantity', 'status', 'actorEmail', 'createdAt']) &&
+        incoming().keys().hasOnly(['transferNumber', 'productId', 'productName', 'sku', 'fromBranchId', 'fromBranchName', 'toBranchId', 'toBranchName', 'quantity', 'status', 'note', 'actorEmail', 'createdAt']) &&
+        isValidBranchTransfer(incoming());
+      allow update, delete: if false;
+    }
+
+    // Customer Returns & Warranty Claims
+    match /warrantyClaims/{claimId} {
+      allow get: if isValidId(claimId) && isSignedIn() && (existing().userId == request.auth.uid || canManageOrders() || canManageService() || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || canManageOrders() || canManageService() || isAdmin());
+      allow create: if isValidId(claimId) && isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        incoming().keys().hasAll(['userId', 'userEmail', 'claimNumber', 'claimType', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'userEmail', 'claimNumber', 'orderNumber', 'productSku', 'productName', 'claimType', 'description', 'status', 'resolutionNote', 'createdAt', 'updatedAt']) &&
+        isValidWarrantyClaim(incoming());
+      allow update: if isValidId(claimId) && (canManageOrders() || canManageService() || isAdmin()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidWarrantyClaim(incoming());
+      allow delete: if isValidId(claimId) && isAdmin();
     }
   }
 }
