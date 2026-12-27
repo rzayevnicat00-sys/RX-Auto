@@ -3,11 +3,15 @@ package com.example.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,16 +25,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +62,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,14 +72,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -110,10 +118,13 @@ import com.example.ui.screens.RxAiAssistantScreen
 import com.example.ui.screens.ServiceScreen
 import com.example.ui.screens.StoreScreen
 import com.example.ui.screens.WarrantyClaimSheet
-import com.example.ui.theme.DockBorderStroke
-import com.example.ui.theme.DockGlassSurface
-import com.example.ui.theme.QuickCircleEnd
-import com.example.ui.theme.QuickCircleStart
+import com.example.ui.theme.RxBlueAccent
+import com.example.ui.theme.RxBlueSoft
+import com.example.ui.theme.RxBorderHairline
+import com.example.ui.theme.RxLightCanvas
+import com.example.ui.theme.RxNavLightSurface
+import com.example.ui.theme.RxNavyMuted
+import com.example.ui.theme.RxNavyPrimary
 import com.example.viewmodel.RxAutoViewModel
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
@@ -199,6 +210,7 @@ fun RxAutoApp(
     val warrantyClaims by warrantyFlow.collectAsState(initial = emptyList<WarrantyClaim>())
 
     var currentTab by remember { mutableStateOf(RxTab.HOME) }
+    var storeInitialCategory by remember { mutableStateOf<String?>(null) }
     var showCartSheet by remember { mutableStateOf(false) }
     var showNotifSheet by remember { mutableStateOf(false) }
     var showAdminScreen by remember { mutableStateOf(false) }
@@ -209,6 +221,21 @@ fun RxAutoApp(
     var showRemindersSheet by remember { mutableStateOf(false) }
     var showWarrantySheet by remember { mutableStateOf(false) }
     var erpBusy by remember { mutableStateOf(false) }
+
+    val view = LocalView.current
+    val isAppDark = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    SideEffect {
+        val window = (view.context as? ComponentActivity)?.window ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        // Home uses the crisp white/light automotive header & 5-tab bar -> always dark system bar icons.
+        val useLightBars = showAdminScreen.not() && showAiScreen.not() && (currentTab == RxTab.HOME || !isAppDark)
+        controller.isAppearanceLightStatusBars = useLightBars
+        controller.isAppearanceLightNavigationBars = useLightBars
+    }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -282,12 +309,13 @@ fun RxAutoApp(
 
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
+                containerColor = if (currentTab == RxTab.HOME) RxLightCanvas else MaterialTheme.colorScheme.background,
                 topBar = {
                     if (currentTab != RxTab.HOME || useRail) {
                         TopAppBar(
                             title = { RxBrandLogo() },
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface
+                                containerColor = if (currentTab == RxTab.HOME) RxNavLightSurface else MaterialTheme.colorScheme.surface
                             ),
                             actions = {
                                 IconButton(
@@ -373,20 +401,25 @@ fun RxAutoApp(
                                 reminders = reminders,
                                 campaigns = campaigns,
                                 notificationCount = notifications.size,
+                                cartCount = cartCount,
                                 announcementText = systemSettings?.announcementBannerText.orEmpty(),
                                 maintenanceMode = systemSettings?.maintenanceMode == true,
+                                supportPhone = systemSettings?.supportPhone.orEmpty(),
+                                whatsappNumber = systemSettings?.whatsappNumber.orEmpty(),
+                                bonusEarnPercent = systemSettings?.bonusEarnPercent ?: 0.0,
                                 favorites = favorites,
-                                onNavigateStore = { currentTab = RxTab.STORE },
+                                showHeader = !useRail,
+                                onNavigateStore = { categoryCode ->
+                                    storeInitialCategory = categoryCode
+                                    currentTab = RxTab.STORE
+                                },
                                 onNavigateGarage = { currentTab = RxTab.GARAGE },
                                 onNavigateService = { currentTab = RxTab.SERVICE },
                                 onNavigateProfile = { currentTab = RxTab.PROFILE },
                                 onOpenNotifications = { showNotifSheet = true },
+                                onOpenCart = { showCartSheet = true },
                                 onOpenAi = {
                                     aiAutoPickPhoto = false
-                                    showAiScreen = true
-                                },
-                                onOpenAiPhoto = {
-                                    aiAutoPickPhoto = true
                                     showAiScreen = true
                                 },
                                 onOpenAuthenticity = { showAuthenticitySheet = true },
@@ -402,6 +435,7 @@ fun RxAutoApp(
                                 vehiclesState = vehiclesState,
                                 liveCategories = liveCategories,
                                 liveBrands = liveBrands,
+                                initialCategoryCode = storeInitialCategory,
                                 favorites = favorites,
                                 compareIds = compareIds,
                                 onToggleFavorite = vm::toggleFavorite,
@@ -469,17 +503,20 @@ fun RxAutoApp(
                 }
             }
 
-            // Floating Dark Pill Bottom Dock (matching reference screenshot)
+            // Premium 5-Tab Bottom Navigation: Əsas, Mağaza, Qaraj, Servis, Profil
             if (!useRail) {
-                FloatingPillDock(
+                PremiumBottomNavBar(
                     currentTab = currentTab,
+                    strings = strings,
                     cartCount = cartCount,
-                    onSelectTab = { currentTab = it },
-                    onOpenQuickActions = { showQuickActionsSheet = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                    useLightStyle = currentTab == RxTab.HOME || !isAppDark,
+                    onSelectTab = { tab ->
+                        if (tab == RxTab.STORE && currentTab != RxTab.STORE) {
+                            storeInitialCategory = null
+                        }
+                        currentTab = tab
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
         }
@@ -638,126 +675,113 @@ fun RxAutoApp(
 }
 
 @Composable
-private fun FloatingPillDock(
+private fun PremiumBottomNavBar(
     currentTab: RxTab,
+    strings: RxStrings,
     cartCount: Int,
+    useLightStyle: Boolean,
     onSelectTab: (RxTab) -> Unit,
-    onOpenQuickActions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val barColor = if (useLightStyle) RxNavLightSurface else MaterialTheme.colorScheme.surface
+    val borderColor = if (useLightStyle) RxBorderHairline else MaterialTheme.colorScheme.outlineVariant
+    val activeBg = if (useLightStyle) RxBlueSoft else MaterialTheme.colorScheme.primaryContainer
+    val activeTint = if (useLightStyle) RxBlueAccent else MaterialTheme.colorScheme.primary
+    val activeText = if (useLightStyle) RxNavyPrimary else MaterialTheme.colorScheme.onSurface
+    val inactiveTint = if (useLightStyle) RxNavyMuted else MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(36.dp),
-        color = DockGlassSurface.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, DockBorderStroke),
-        shadowElevation = 10.dp
+        color = barColor,
+        shadowElevation = 8.dp
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
-            DockIconButton(
-                icon = if (currentTab == RxTab.HOME) Icons.Filled.Home else Icons.Outlined.Home,
-                contentDescription = "Əsas",
-                selected = currentTab == RxTab.HOME,
-                testTag = "nav_home",
-                onClick = { onSelectTab(RxTab.HOME) }
-            )
-            DockIconButton(
-                icon = if (currentTab == RxTab.STORE) Icons.Filled.Storefront else Icons.Outlined.Storefront,
-                contentDescription = "Mağaza",
-                selected = currentTab == RxTab.STORE,
-                badgeCount = cartCount,
-                testTag = "nav_store",
-                onClick = { onSelectTab(RxTab.STORE) }
-            )
-            // Center Quick Actions Pill
-            Surface(
-                onClick = onOpenQuickActions,
-                shape = RoundedCornerShape(24.dp),
-                color = Color.White.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            HorizontalDivider(thickness = 1.dp, color = borderColor)
+            Row(
                 modifier = Modifier
-                    .height(48.dp)
-                    .testTag("dock_quick_actions_pill")
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowUp,
-                        contentDescription = "Sürətli panel",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                RxTab.entries.forEach { tab ->
+                    val selected = currentTab == tab
+                    val label = when (tab) {
+                        RxTab.HOME -> "Əsas"
+                        RxTab.STORE -> "Mağaza"
+                        RxTab.GARAGE -> "Qaraj"
+                        RxTab.SERVICE -> "Servis"
+                        RxTab.PROFILE -> "Profil"
+                    }
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) activeBg else Color.Transparent,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "nav_pill_color"
                     )
-                    Text(
-                        text = "Sürətli panel",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        maxLines = 1
+                    val tintColor by animateColorAsState(
+                        targetValue = if (selected) activeTint else inactiveTint,
+                        label = "nav_tint_color"
                     )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = { onSelectTab(tab) })
+                            .padding(vertical = 4.dp)
+                            .testTag("nav_${tab.route}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(52.dp)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(pillColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (tab == RxTab.STORE && cartCount > 0) {
+                                        Badge(
+                                            containerColor = RxBlueAccent,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(
+                                                text = "${cartCount.coerceAtMost(99)}",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = label,
+                                    tint = tintColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) activeText else inactiveTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            DockIconButton(
-                icon = if (currentTab == RxTab.GARAGE) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar,
-                contentDescription = "Qaraj",
-                selected = currentTab == RxTab.GARAGE,
-                testTag = "nav_garage",
-                onClick = { onSelectTab(RxTab.GARAGE) }
-            )
-            DockIconButton(
-                icon = if (currentTab == RxTab.PROFILE) Icons.Filled.Person else Icons.Outlined.Person,
-                contentDescription = "Profil",
-                selected = currentTab == RxTab.PROFILE,
-                testTag = "nav_profile",
-                onClick = { onSelectTab(RxTab.PROFILE) }
-            )
         }
     }
 }
 
-@Composable
-private fun DockIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    selected: Boolean,
-    testTag: String,
-    badgeCount: Int = 0,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(
-                if (selected) {
-                    Brush.linearGradient(listOf(QuickCircleStart, QuickCircleEnd))
-                } else {
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.06f)))
-                }
-            )
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-        contentAlignment = Alignment.Center
-    ) {
-        BadgedBox(
-            badge = {
-                if (badgeCount > 0) {
-                    Badge { Text("${badgeCount.coerceAtMost(99)}") }
-                }
-            }
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-    }
-}

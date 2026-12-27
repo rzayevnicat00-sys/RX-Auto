@@ -38,8 +38,10 @@ import com.example.core.configureAppCheck
 import com.example.core.stringsFor
 import com.example.ui.RxAutoApp
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PremiumSplashScreen
 import com.example.ui.theme.RxAutoTheme
+import com.example.ui.theme.RxNavyCardStart
 import com.example.ui.theme.SplashPremiumWhite
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -75,6 +77,7 @@ private fun RxAutoRoot() {
     val prefs = remember(context) { AppPreferences(context.applicationContext) }
     val language by prefs.languageFlow.collectAsStateWithLifecycle(initialValue = AppLanguage.AZ)
     val themeMode by prefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
+    val onboardingCompleted by prefs.onboardingCompletedFlow.collectAsStateWithLifecycle(initialValue = null)
     val strings = remember(language) { stringsFor(language) }
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
@@ -93,52 +96,73 @@ private fun RxAutoRoot() {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
+    val routeKey = when {
+        showSplash || onboardingCompleted == null -> "splash"
+        onboardingCompleted == false -> "onboarding"
+        currentUser == null -> "auth"
+        else -> "app"
+    }
+
     SideEffect {
         val window = (view.context as? ComponentActivity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        // Splash is always Premium White -> dark system icons. Main app follows its active theme.
-        val useLightSystemBars = showSplash || !isAppDark
+        // Splash is white (dark icons); full-screen onboarding has dark top scrim (light icons).
+        val useLightSystemBars = when (routeKey) {
+            "splash" -> true
+            "onboarding" -> false
+            else -> !isAppDark
+        }
         controller.isAppearanceLightStatusBars = useLightSystemBars
         controller.isAppearanceLightNavigationBars = useLightSystemBars
     }
 
     RxAutoTheme(themeMode = themeMode) {
+        val rootBg = when (routeKey) {
+            "splash" -> SplashPremiumWhite
+            "onboarding" -> RxNavyCardStart
+            else -> MaterialTheme.colorScheme.background
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (showSplash) SplashPremiumWhite else MaterialTheme.colorScheme.background)
+                .background(rootBg)
         ) {
             Crossfade(
-                targetState = showSplash,
-                animationSpec = tween(durationMillis = 380),
-                label = "rx_auto_splash_crossfade"
-            ) { splashing ->
-                if (splashing) {
-                    PremiumSplashScreen(
+                targetState = routeKey,
+                animationSpec = tween(durationMillis = 360),
+                label = "rx_auto_root_crossfade"
+            ) { target ->
+                when (target) {
+                    "splash" -> PremiumSplashScreen(
                         onFinished = { showSplash = false }
                     )
-                } else {
-                    val user = currentUser
-                    if (user == null) {
-                        AuthScreen(
-                            language = language,
-                            strings = strings,
-                            onLanguageSelected = { lang -> scope.launch { prefs.setLanguage(lang) } },
-                            onSavePendingRegistration = { fullName, phone, terms ->
-                                scope.launch { prefs.savePendingRegistration(fullName, phone, terms) }
-                            },
-                            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-                        )
-                    } else {
-                        key(user.uid) {
-                            RxAutoApp(
-                                currentUserId = user.uid,
-                                language = language,
-                                themeMode = themeMode,
-                                strings = strings,
-                                onLanguageSelected = { lang -> scope.launch { prefs.setLanguage(lang) } },
-                                onThemeSelected = { mode -> scope.launch { prefs.setThemeMode(mode) } }
-                            )
+                    "onboarding" -> OnboardingScreen(
+                        onFinish = {
+                            scope.launch { prefs.setOnboardingCompleted() }
+                        }
+                    )
+                    "auth" -> AuthScreen(
+                        language = language,
+                        strings = strings,
+                        onLanguageSelected = { lang -> scope.launch { prefs.setLanguage(lang) } },
+                        onSavePendingRegistration = { fullName, phone, terms ->
+                            scope.launch { prefs.savePendingRegistration(fullName, phone, terms) }
+                        },
+                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                    )
+                    else -> {
+                        val user = currentUser
+                        if (user != null) {
+                            key(user.uid) {
+                                RxAutoApp(
+                                    currentUserId = user.uid,
+                                    language = language,
+                                    themeMode = themeMode,
+                                    strings = strings,
+                                    onLanguageSelected = { lang -> scope.launch { prefs.setLanguage(lang) } },
+                                    onThemeSelected = { mode -> scope.launch { prefs.setThemeMode(mode) } }
+                                )
+                            }
                         }
                     }
                 }

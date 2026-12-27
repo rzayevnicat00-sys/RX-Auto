@@ -47,6 +47,7 @@ class AppPreferences(private val context: Context) {
     private val keyPendingName = stringPreferencesKey("pending_reg_name")
     private val keyPendingPhone = stringPreferencesKey("pending_reg_phone")
     private val keyPendingTerms = booleanPreferencesKey("pending_reg_terms")
+    private val keyOnboardingCompleted = booleanPreferencesKey("onboarding_completed")
 
     val languageFlow: Flow<AppLanguage> = context.rxDataStore.data.map { prefs ->
         AppLanguage.fromCode(prefs[keyLanguage])
@@ -56,12 +57,20 @@ class AppPreferences(private val context: Context) {
         ThemeMode.fromCode(prefs[keyTheme])
     }
 
+    val onboardingCompletedFlow: Flow<Boolean> = context.rxDataStore.data.map { prefs ->
+        prefs[keyOnboardingCompleted] ?: false
+    }
+
     suspend fun setLanguage(language: AppLanguage) {
         context.rxDataStore.edit { prefs -> prefs[keyLanguage] = language.code }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.rxDataStore.edit { prefs -> prefs[keyTheme] = mode.code }
+    }
+
+    suspend fun setOnboardingCompleted() {
+        context.rxDataStore.edit { prefs -> prefs[keyOnboardingCompleted] = true }
     }
 
     suspend fun savePendingRegistration(fullName: String, phone: String, termsAccepted: Boolean) {

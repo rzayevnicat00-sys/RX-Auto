@@ -94,6 +94,7 @@ fun StoreScreen(
     vehiclesState: UiState<List<Vehicle>>,
     liveCategories: List<CustomCategory> = emptyList(),
     liveBrands: List<Brand> = emptyList(),
+    initialCategoryCode: String? = null,
     favorites: Set<String>,
     compareIds: List<String>,
     onToggleFavorite: (String) -> Unit,
@@ -102,7 +103,7 @@ fun StoreScreen(
     onAddToCart: (Product) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryCode by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryCode by remember(initialCategoryCode) { mutableStateOf(initialCategoryCode) }
     var selectedBrand by remember { mutableStateOf<String?>(null) }
     var favoritesOnly by remember { mutableStateOf(false) }
     var sortMode by remember { mutableIntStateOf(0) } // 0 default, 1 low, 2 high
