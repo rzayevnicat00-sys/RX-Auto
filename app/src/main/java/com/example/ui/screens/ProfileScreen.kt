@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.SystemUpdate
 import com.example.BuildConfig
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -69,6 +70,7 @@ import com.example.data.Branch
 import com.example.data.Order
 import com.example.data.OrderStatus
 import com.example.data.SupportTicket
+import com.example.data.SystemSettings
 import com.example.data.TicketStatus
 import com.example.data.UserProfile
 import com.example.ui.components.RxEmptyState
@@ -94,6 +96,7 @@ fun ProfileScreen(
     ordersState: UiState<List<Order>>,
     ticketsState: UiState<List<SupportTicket>>,
     branch: Branch?,
+    systemSettings: SystemSettings? = null,
     onLanguageSelected: (AppLanguage) -> Unit,
     onThemeSelected: (ThemeMode) -> Unit,
     onUpdateProfile: (String, String, String, Boolean) -> Unit,
@@ -101,6 +104,7 @@ fun ProfileScreen(
     onCreateTicket: (String, String, String, () -> Unit) -> Unit,
     onOpenAdminWorkshop: () -> Unit,
     onReplayOnboarding: () -> Unit = {},
+    onUpdateCheckFeedback: (String) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -444,6 +448,104 @@ fun ProfileScreen(
                     if (open) {
                         Spacer(Modifier.height(6.dp))
                         Text(a, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        // App Version & In-App Update Check (real BuildConfig + Firestore systemSettings)
+        item {
+            val remoteCode = systemSettings?.latestVersionCode ?: 0L
+            val remoteName = systemSettings?.latestVersionName?.takeIf { it.isNotBlank() } ?: "v$remoteCode"
+            val remoteUrl = systemSettings?.updateUrl?.trim().orEmpty()
+            val hasSafeUrl = remoteUrl.startsWith("https://")
+            val hasUpdate = remoteCode > BuildConfig.VERSION_CODE.toLong() && hasSafeUrl
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_app_version_card")
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdate,
+                            contentDescription = "Tətbiq versiyası",
+                            tint = if (hasUpdate) StatusBlue else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "RX Auto • Versiya ${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Build ${BuildConfig.VERSION_CODE}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusPill(
+                            text = if (hasUpdate) "Yeni: $remoteName" else "Ən son versiya",
+                            containerColor = (if (hasUpdate) StatusBlue else StatusEmerald).copy(alpha = 0.16f),
+                            contentColor = if (hasUpdate) StatusBlue else StatusEmerald
+                        )
+                    }
+
+                    if (hasUpdate && !systemSettings?.updateNotes.isNullOrBlank()) {
+                        Text(
+                            text = systemSettings?.updateNotes.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (hasUpdate) {
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(remoteUrl)))
+                                }.onFailure {
+                                    onUpdateCheckFeedback("Yeniləmə linki açıla bilmədi.")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_update_now_button")
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Yenilə ($remoteName)")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                val msg = when {
+                                    remoteCode > BuildConfig.VERSION_CODE.toLong() && !hasSafeUrl ->
+                                        "Yeni versiya ($remoteName) qeyd olunub, lakin rəsmi https:// yükləmə linki hələ təyin edilməyib."
+                                    else ->
+                                        "Ən son versiyadan istifadə edirsiniz: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})."
+                                }
+                                onUpdateCheckFeedback(msg)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_check_update_button")
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Yeniləməni yoxla")
+                        }
                     }
                 }
             }

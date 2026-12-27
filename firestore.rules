@@ -387,6 +387,11 @@ service cloud.firestore {
         isOptionalString(data, 'branchPickupNotice', 400) &&
         isOptionalString(data, 'announcementBannerText', 240) &&
         data.paymentOnlineEnabled is bool &&
+        isOptionalNumber(data, 'latestVersionCode', 0, 1000000) &&
+        isOptionalString(data, 'latestVersionName', 40) &&
+        isOptionalSafeImageUrl(data, 'updateUrl', 500) &&
+        isOptionalString(data, 'updateNotes', 500) &&
+        isOptionalBool(data, 'forceUpdate') &&
         isOptionalString(data, 'updatedByEmail', 180) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -826,7 +831,8 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'businessName', 'supportEmail', 'supportPhone', 'whatsappNumber', 'currencyLabel',
           'bonusEarnPercent', 'minOrderForBonusAzn', 'maintenanceMode', 'branchPickupNotice',
-          'announcementBannerText', 'paymentOnlineEnabled', 'updatedByEmail', 'createdAt', 'updatedAt'
+          'announcementBannerText', 'paymentOnlineEnabled', 'latestVersionCode', 'latestVersionName',
+          'updateUrl', 'updateNotes', 'forceUpdate', 'updatedByEmail', 'createdAt', 'updatedAt'
         ]) &&
         isValidSystemSettings(incoming());
       allow update: if isValidId(settingsId) && canManageSettings() &&

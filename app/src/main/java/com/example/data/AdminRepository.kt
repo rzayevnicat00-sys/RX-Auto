@@ -1442,6 +1442,10 @@ class AdminRepository(
             check(role.canManageSettings) { "Yalnız Administrator sistem parametrlərini dəyişə bilər" }
             require(settings.businessName.trim().length >= 2) { "Biznes adı ən azı 2 simvol olmalıdır" }
             val snap = docRef.get().await()
+            val cleanUpdateUrl = settings.updateUrl.trim().take(500)
+            require(cleanUpdateUrl.isEmpty() || cleanUpdateUrl.startsWith("https://")) {
+                "Yeniləmə linki yalnız təhlükəsiz https:// formatında olmalıdır"
+            }
             val payload = mutableMapOf<String, Any>(
                 "businessName" to settings.businessName.trim().take(120),
                 "supportEmail" to settings.supportEmail.trim().take(180),
@@ -1454,6 +1458,11 @@ class AdminRepository(
                 "branchPickupNotice" to settings.branchPickupNotice.trim().take(400),
                 "announcementBannerText" to settings.announcementBannerText.trim().take(240),
                 "paymentOnlineEnabled" to settings.paymentOnlineEnabled,
+                "latestVersionCode" to settings.latestVersionCode.coerceIn(0L, 1_000_000L),
+                "latestVersionName" to settings.latestVersionName.trim().take(40),
+                "updateUrl" to cleanUpdateUrl,
+                "updateNotes" to settings.updateNotes.trim().take(500),
+                "forceUpdate" to settings.forceUpdate,
                 "updatedByEmail" to actorEmail().take(180),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

@@ -67,6 +67,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.RxStrings
@@ -643,7 +644,15 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "RX Auto • Versiya ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 6.dp, bottom = 10.dp)
+                    .testTag("auth_app_version_label")
+            )
         }
     }
 }

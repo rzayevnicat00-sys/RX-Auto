@@ -1,8 +1,11 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import com.example.BuildConfig
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,8 +46,10 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,6 +63,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -222,6 +228,7 @@ fun RxAutoApp(
     var showRemindersSheet by remember { mutableStateOf(false) }
     var showWarrantySheet by remember { mutableStateOf(false) }
     var erpBusy by remember { mutableStateOf(false) }
+    var dismissUpdateDialog by remember { mutableStateOf(false) }
 
     val view = LocalView.current
     val isAppDark = when (themeMode) {
@@ -484,6 +491,7 @@ fun RxAutoApp(
                                 ordersState = ordersState,
                                 ticketsState = ticketsState,
                                 branch = activeBranch,
+                                systemSettings = systemSettings,
                                 onLanguageSelected = onLanguageSelected,
                                 onThemeSelected = onThemeSelected,
                                 onUpdateProfile = { n, p, l, en ->
@@ -493,6 +501,9 @@ fun RxAutoApp(
                                 onCreateTicket = vm::createTicket,
                                 onOpenAdminWorkshop = { showAdminScreen = true },
                                 onReplayOnboarding = onReplayOnboarding,
+                                onUpdateCheckFeedback = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
                                 onSignOut = {
                                     scope.launch {
                                         FcmManager.removeCurrentTokenOnSignOut(context.applicationContext)
@@ -672,6 +683,47 @@ fun RxAutoApp(
                     }
                 )
             }
+        )
+    }
+
+    val remoteVersionCode = systemSettings?.latestVersionCode ?: 0L
+    val remoteUpdateUrl = systemSettings?.updateUrl?.trim().orEmpty()
+    val forceUpdate = systemSettings?.forceUpdate == true
+    if (remoteVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+        remoteUpdateUrl.startsWith("https://") &&
+        (forceUpdate || !dismissUpdateDialog)
+    ) {
+        val label = systemSettings?.latestVersionName?.takeIf { it.isNotBlank() } ?: "Build $remoteVersionCode"
+        AlertDialog(
+            onDismissRequest = { if (!forceUpdate) dismissUpdateDialog = true },
+            title = { Text("Yeni versiya mövcuddur: $label") },
+            text = {
+                Text(
+                    systemSettings?.updateNotes?.takeIf { it.isNotBlank() }
+                        ?: "RX Auto-nun yeni versiyası yayımlanıb (cari: v${BuildConfig.VERSION_NAME}). Təhlükəsiz yeniləmə üçün aşağıdakı düyməyə basın."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(remoteUpdateUrl)))
+                        }.onFailure {
+                            scope.launch { snackbarHostState.showSnackbar("Yeniləmə linki açıla bilmədi.") }
+                        }
+                    },
+                    modifier = Modifier.testTag("in_app_update_dialog_confirm")
+                ) {
+                    Text("Yenilə")
+                }
+            },
+            dismissButton = if (!forceUpdate) {
+                {
+                    TextButton(onClick = { dismissUpdateDialog = true }) {
+                        Text("Sonra")
+                    }
+                }
+            } else null
         )
     }
 }

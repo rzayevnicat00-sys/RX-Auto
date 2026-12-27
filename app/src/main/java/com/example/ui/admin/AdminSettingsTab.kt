@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.core.UiState
 import com.example.data.AdminRole
 import com.example.data.SystemSettings
@@ -65,6 +66,13 @@ fun AdminSettingsTab(
             var branchPickupNotice by remember(current.updatedAt, current.branchPickupNotice) { mutableStateOf(current.branchPickupNotice) }
             var announcementBanner by remember(current.updatedAt, current.announcementBannerText) { mutableStateOf(current.announcementBannerText) }
             var maintenanceMode by remember(current.updatedAt, current.maintenanceMode) { mutableStateOf(current.maintenanceMode) }
+            var latestVersionCode by remember(current.updatedAt, current.latestVersionCode) {
+                mutableStateOf(if (current.latestVersionCode > 0L) current.latestVersionCode.toString() else "")
+            }
+            var latestVersionName by remember(current.updatedAt, current.latestVersionName) { mutableStateOf(current.latestVersionName) }
+            var updateUrl by remember(current.updatedAt, current.updateUrl) { mutableStateOf(current.updateUrl) }
+            var updateNotes by remember(current.updatedAt, current.updateNotes) { mutableStateOf(current.updateNotes) }
+            var forceUpdate by remember(current.updatedAt, current.forceUpdate) { mutableStateOf(current.forceUpdate) }
 
             val canEdit = role.canManageSettings
 
@@ -197,6 +205,80 @@ fun AdminSettingsTab(
                     }
                 }
 
+                item { SectionHeader("Tətbiq versiyası və yeniləmə") }
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Cari tətbiq versiyası: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Yeni versiya yayımlandıqda rəsmi https:// linkini (Google Play və ya təhlükəsiz APK səhifəsi) burada daxil edin. İstifadəçilərin tətbiqində real yeniləmə bildirişi görünəcək.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = latestVersionCode,
+                                    onValueChange = { latestVersionCode = it.filter(Char::isDigit) },
+                                    label = { Text("Son Build (code)") },
+                                    enabled = canEdit,
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = latestVersionName,
+                                    onValueChange = { latestVersionName = it },
+                                    label = { Text("Son versiya (məs. 2.5)") },
+                                    enabled = canEdit,
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            OutlinedTextField(
+                                value = updateUrl,
+                                onValueChange = { updateUrl = it },
+                                label = { Text("Yeniləmə linki (https://...)") },
+                                enabled = canEdit,
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = updateNotes,
+                                onValueChange = { updateNotes = it },
+                                label = { Text("Yeniləmə qeydləri") },
+                                enabled = canEdit,
+                                minLines = 2,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Məcburi yeniləmə", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("Aktiv olduqda yeniləmə pəncərəsi bağlana bilməz.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = forceUpdate,
+                                    onCheckedChange = { forceUpdate = it },
+                                    enabled = canEdit
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item { SectionHeader("Onlayn ödəniş şlüzü statusu") }
                 item {
                     Surface(
@@ -252,7 +334,12 @@ fun AdminSettingsTab(
                                     branchPickupNotice = branchPickupNotice.trim(),
                                     announcementBannerText = announcementBanner.trim(),
                                     maintenanceMode = maintenanceMode,
-                                    paymentOnlineEnabled = false
+                                    paymentOnlineEnabled = false,
+                                    latestVersionCode = latestVersionCode.toLongOrNull() ?: 0L,
+                                    latestVersionName = latestVersionName.trim(),
+                                    updateUrl = updateUrl.trim(),
+                                    updateNotes = updateNotes.trim(),
+                                    forceUpdate = forceUpdate
                                 )
                             )
                         },

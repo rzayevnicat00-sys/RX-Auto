@@ -322,6 +322,11 @@ data class SystemSettings(
     val branchPickupNotice: String = "",
     val announcementBannerText: String = "",
     val paymentOnlineEnabled: Boolean = false,
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
+    val updateUrl: String = "",
+    val updateNotes: String = "",
+    val forceUpdate: Boolean = false,
     val updatedByEmail: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
