@@ -149,7 +149,8 @@ fun RxAutoApp(
     themeMode: ThemeMode,
     strings: RxStrings,
     onLanguageSelected: (AppLanguage) -> Unit,
-    onThemeSelected: (ThemeMode) -> Unit
+    onThemeSelected: (ThemeMode) -> Unit,
+    onReplayOnboarding: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val appPrefs = remember(context) { AppPreferences(context.applicationContext) }
@@ -491,6 +492,7 @@ fun RxAutoApp(
                                 onCancelOrder = vm::cancelOrder,
                                 onCreateTicket = vm::createTicket,
                                 onOpenAdminWorkshop = { showAdminScreen = true },
+                                onReplayOnboarding = onReplayOnboarding,
                                 onSignOut = {
                                     scope.launch {
                                         FcmManager.removeCurrentTokenOnSignOut(context.applicationContext)

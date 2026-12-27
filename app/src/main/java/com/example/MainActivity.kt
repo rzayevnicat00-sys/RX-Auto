@@ -160,7 +160,10 @@ private fun RxAutoRoot() {
                                     themeMode = themeMode,
                                     strings = strings,
                                     onLanguageSelected = { lang -> scope.launch { prefs.setLanguage(lang) } },
-                                    onThemeSelected = { mode -> scope.launch { prefs.setThemeMode(mode) } }
+                                    onThemeSelected = { mode -> scope.launch { prefs.setThemeMode(mode) } },
+                                    onReplayOnboarding = {
+                                        scope.launch { prefs.resetOnboarding() }
+                                    }
                                 )
                             }
                         }

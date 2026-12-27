@@ -29,8 +29,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SupportAgent
+import com.example.BuildConfig
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -98,6 +100,7 @@ fun ProfileScreen(
     onCancelOrder: (String) -> Unit,
     onCreateTicket: (String, String, String, () -> Unit) -> Unit,
     onOpenAdminWorkshop: () -> Unit,
+    onReplayOnboarding: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -442,6 +445,23 @@ fun ProfileScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(a, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+        }
+
+        // Developer-only safe test trigger (hidden automatically in release builds)
+        if (BuildConfig.DEBUG) {
+            item {
+                OutlinedButton(
+                    onClick = onReplayOnboarding,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("dev_replay_onboarding_button")
+                ) {
+                    Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Onboarding-i yenidən göstər (Test)")
                 }
             }
         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,8 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,13 +107,25 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     val isLastPage = pagerState.currentPage == slides.lastIndex
     val isInspection = LocalInspectionMode.current
+    var isFinishing by remember { mutableStateOf(false) }
 
-    Box(
+    val triggerFinish = {
+        if (!isFinishing) {
+            isFinishing = true
+            onFinish()
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(RxNavyCardStart)
             .testTag("onboarding_screen")
     ) {
+        val bottomScrimHeight = (maxHeight * 0.54f).coerceIn(300.dp, 440.dp)
+        val topScrimHeight = (maxHeight * 0.22f).coerceIn(130.dp, 190.dp)
+        val titleSize = if (maxWidth < 360.dp) 23.sp else if (maxWidth >= 600.dp) 32.sp else 27.sp
+        val titleLineHeight = if (maxWidth < 360.dp) 28.sp else if (maxWidth >= 600.dp) 38.sp else 32.sp
         // Full-screen swipeable images
         HorizontalPager(
             state = pagerState,
@@ -142,12 +157,12 @@ fun OnboardingScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(topScrimHeight)
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.58f),
                                     Color.Black.copy(alpha = 0.22f),
                                     Color.Transparent
                                 )
@@ -159,7 +174,7 @@ fun OnboardingScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(380.dp)
+                        .height(bottomScrimHeight)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
@@ -206,7 +221,8 @@ fun OnboardingScreen(
             }
 
             Surface(
-                onClick = onFinish,
+                onClick = triggerFinish,
+                enabled = !isFinishing,
                 shape = RoundedCornerShape(50),
                 color = Color.Black.copy(alpha = 0.34f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
@@ -264,8 +280,8 @@ fun OnboardingScreen(
                         text = activeSlide.title,
                         fontFamily = SpaceGroteskFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 27.sp,
-                        lineHeight = 32.sp,
+                        fontSize = titleSize,
+                        lineHeight = titleLineHeight,
                         color = Color.White
                     )
                     Text(
@@ -311,7 +327,7 @@ fun OnboardingScreen(
                 Button(
                     onClick = {
                         if (isLastPage) {
-                            onFinish()
+                            triggerFinish()
                         } else {
                             scope.launch {
                                 pagerState.animateScrollToPage(
@@ -321,6 +337,7 @@ fun OnboardingScreen(
                             }
                         }
                     },
+                    enabled = !isFinishing,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RxBlueBright,

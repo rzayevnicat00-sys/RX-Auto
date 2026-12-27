@@ -73,6 +73,10 @@ class AppPreferences(private val context: Context) {
         context.rxDataStore.edit { prefs -> prefs[keyOnboardingCompleted] = true }
     }
 
+    suspend fun resetOnboarding() {
+        context.rxDataStore.edit { prefs -> prefs[keyOnboardingCompleted] = false }
+    }
+
     suspend fun savePendingRegistration(fullName: String, phone: String, termsAccepted: Boolean) {
         context.rxDataStore.edit { prefs ->
             prefs[keyPendingName] = fullName.trim().take(120)
